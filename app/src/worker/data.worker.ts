@@ -60,5 +60,20 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
   const req = ev.data;
   if (req.type === 'load') newestLoad = Math.max(newestLoad, req.id);
   if (req.type === 'search') newestSearch = Math.max(newestSearch, req.id);
-  queue = queue.then(() => handle(req));
+  // Whatever handle() throws (init, or a post that fails), answer it and keep the queue going:
+  // a rejected link would otherwise skip every later request.
+  queue = queue
+    .then(() => handle(req))
+    .catch((e: unknown) => {
+      // init has no id to answer; its failure shows as "worker not initialised" on use.
+      if (req.type === 'init') {
+        console.error(e);
+        return;
+      }
+      try {
+        post({ type: 'error', id: req.id, error: toErrorInfo(e) });
+      } catch (e2) {
+        console.error(e2);
+      }
+    });
 };
