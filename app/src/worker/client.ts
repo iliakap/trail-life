@@ -5,6 +5,7 @@ import type {
   LoadSummary,
   SearchParams,
   SearchResult,
+  SectionGeometry,
   WorkerErrorInfo,
   WorkerRequest,
   WorkerResponse,
@@ -36,6 +37,8 @@ export type DataClient = {
    * replaces it before it starts.
    */
   search(params: SearchParams): Promise<SearchResult>;
+  /** The map geometry of a section and the coordinates of some stops (detail view). */
+  sectionGeometry(section: number, stops: readonly number[]): Promise<SectionGeometry>;
   dispose(): void;
 };
 
@@ -112,6 +115,16 @@ export function createDataClient(
     async search(params) {
       const r = await request((id) => ({ type: 'search', id, params }));
       if (r.type === 'searchResult') return r.result;
+      throw unexpected(r);
+    },
+    async sectionGeometry(section, stops) {
+      const r = await request((id) => ({
+        type: 'sectionGeometry',
+        id,
+        section,
+        stops: [...stops],
+      }));
+      if (r.type === 'sectionGeometry') return r.geometry;
       throw unexpected(r);
     },
     dispose() {

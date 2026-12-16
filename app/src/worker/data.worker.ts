@@ -48,6 +48,9 @@ async function handle(req: WorkerRequest): Promise<void> {
         post({ type: 'progress', id: req.id, progress });
       });
       post({ type: 'loaded', id: req.id, summary });
+    } else if (req.type === 'sectionGeometry') {
+      const geometry = engine.sectionGeometry(req.section, req.stops);
+      post({ type: 'sectionGeometry', id: req.id, geometry });
     } else {
       post({ type: 'searchResult', id: req.id, result: engine.search(req.params) });
     }

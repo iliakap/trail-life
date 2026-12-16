@@ -24,7 +24,7 @@ export function lineLabel(l: SearchRideLeg): string {
   return l.routeType === 2 ? t('results.train') : t('legs.line', { line: isolate(l.line) });
 }
 
-function legText(l: SearchLeg): string {
+export function legText(l: SearchLeg): string {
   if (l.kind === 'ride')
     return t(l.agency === '' ? 'legs.rideNoAgency' : 'legs.ride', {
       line: lineLabel(l),

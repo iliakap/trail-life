@@ -30,8 +30,10 @@ import type {
   LoadSummary,
   SearchParams,
   SearchResult,
+  SectionGeometry,
   WorkerErrorInfo,
 } from '../protocol.ts';
+import { sectionGeometry } from './geometry.ts';
 
 /** An error with a kind the UI can explain. */
 export class LoadError extends Error {
@@ -259,6 +261,12 @@ export class DataEngine {
     const { meta, index } = this.state;
     if (!this.#prepared) throw new LoadError('unknown', 'No trails loaded');
     return searchHikes({ meta, index, trails: this.#prepared }, params);
+  }
+
+  /** The map geometry of a section and some stops' coordinates (detail view). Read-only. */
+  sectionGeometry(section: number, stops: readonly number[]): SectionGeometry {
+    if (!this.#meta || !this.#trails) throw new LoadError('unknown', 'No trails loaded');
+    return sectionGeometry(this.#trails, this.#meta, section, stops);
   }
 }
 

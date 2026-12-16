@@ -1,17 +1,11 @@
-import { useState, type KeyboardEvent } from 'react';
+import type { KeyboardEvent } from 'react';
 import { weekdayOf } from '@trail-transit/shared';
 import { t, type MessageKey } from '../i18n.ts';
 import type { Relaxation, SearchHit, SearchLeg, SearchResult } from '../protocol.ts';
 import { clock, duration, km } from './format.ts';
 import { shabbatCheck } from './shabbat.ts';
-import { hikeLine, legLines, lineLabel, sameWayHome, stopLabel } from './legs.ts';
-
-/** The English name to show and whether it was generated (must be marked, DESIGN §6.3). */
-function displayName(h: SearchHit): { name: string; generated: boolean } {
-  return h.nameEn !== undefined
-    ? { name: h.nameEn, generated: h.nameEnGenerated }
-    : { name: h.name, generated: h.nameGenerated };
-}
+import { lineLabel } from './legs.ts';
+import { TrailName } from './TrailName.tsx';
 
 /** Line labels in travel order: "405", or "Train" for rail (their names are long Hebrew). */
 function lines(legs: SearchLeg[]): string {
@@ -24,75 +18,17 @@ function lines(legs: SearchLeg[]): string {
 /** Below this the margin reads as "to spare"; above it, as time "until the last ride". */
 const SPARE_SHOWN_MINUTES = 180;
 
-function TrailName({ hit }: { hit: SearchHit }) {
-  const { name, generated } = displayName(hit);
-  return (
-    <>
-      <span className={generated ? 'generated' : undefined}>{name}</span>
-      {generated && <small className="tag">{t('results.generated')}</small>}
-      {hit.isLoop && <small className="tag">{t('results.loop')}</small>}
-    </>
-  );
-}
-
-function Legs({ hit: h }: { hit: SearchHit }) {
-  const same = sameWayHome(h);
-  return (
-    <div className="legs" data-testid="legs">
-      <h3>{t('legs.out')}</h3>
-      <ol>
-        {legLines(h.legsOut).map((s, i) => (
-          <li key={i}>{s}</li>
-        ))}
-        <li>{hikeLine(h)}</li>
-        <li>{legLines(h.legsBack.slice(0, 1))[0]}</li>
-      </ol>
-      {!same && (
-        <>
-          <h3>{t('legs.afterHike')}</h3>
-          <ol>
-            {legLines(h.legsAfterHike.slice(1)).map((s, i) => (
-              <li key={i}>{s}</li>
-            ))}
-          </ol>
-        </>
-      )}
-      <h3>{t(same ? 'legs.wayHome' : 'legs.lastRide')}</h3>
-      <ol>
-        {legLines(h.legsBack.slice(1)).map((s, i) => (
-          <li key={i}>{s}</li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-function Options({ hit }: { hit: SearchHit }) {
-  const n = hit.otherOptions.length;
-  if (n === 0) return null;
-  return (
-    <details className="options">
-      <summary>{n === 1 ? t('results.moreOption') : t('results.moreOptions', { n })}</summary>
-      <ul>
-        {hit.otherOptions.map((o) => (
-          <li key={o.section}>
-            {t('results.option', {
-              km: km(o.trailM),
-              m: Math.round(o.climbM),
-              d: duration(o.hikeMinutes),
-              from: stopLabel(o.startStop),
-              to: stopLabel(o.endStop),
-              leave: clock(o.leaveHome),
-              last: clock(o.lastRideHome),
-            })}
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
-function Hit({ hit: h, rank, result }: { hit: SearchHit; rank: number; result: SearchResult }) {
+function Hit({
+  hit: h,
+  rank,
+  result,
+  onOpen,
+}: {
+  hit: SearchHit;
+  rank: number;
+  result: SearchResult;
+  onOpen: (section: number) => void;
+}) {
   const departures = (legs: SearchLeg[]) =>
     legs.flatMap((l) => (l.kind === 'ride' ? [l.departure] : []));
   const caution = shabbatCheck(
@@ -101,25 +37,23 @@ function Hit({ hit: h, rank, result }: { hit: SearchHit; rank: number; result: S
     departures(h.legsOut),
     departures(h.legsBack),
   );
-  const [open, setOpen] = useState(false);
-  const toggle = () => {
-    setOpen((o) => !o);
+  const open = () => {
+    onOpen(h.section);
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      toggle();
+      open();
     }
   };
   return (
-    <li className={open ? 'hit open' : 'hit'}>
+    <li className="hit">
       <div
         className="hit-card"
         role="button"
         tabIndex={0}
-        aria-expanded={open}
-        aria-label={open ? t('results.hideLegs') : t('results.showLegs')}
-        onClick={toggle}
+        aria-label={t('results.openDetails')}
+        onClick={open}
         onKeyDown={onKey}
       >
         <div className="hit-name">
@@ -161,11 +95,16 @@ function Hit({ hit: h, rank, result }: { hit: SearchHit; rank: number; result: S
           </div>
         )}
         <div className="hit-more" aria-hidden="true">
-          {open ? '▴' : '▾'} {open ? t('results.hideLegs') : t('results.showLegs')}
+          {t('results.openDetails')} ›
         </div>
       </div>
-      {open && <Legs hit={h} />}
-      <Options hit={h} />
+      {h.otherOptions.length > 0 && (
+        <div className="hit-others">
+          {h.otherOptions.length === 1
+            ? t('results.moreOption')
+            : t('results.moreOptions', { n: h.otherOptions.length })}
+        </div>
+      )}
     </li>
   );
 }
@@ -214,7 +153,13 @@ function Empty({ result }: { result: SearchResult }) {
   );
 }
 
-export function Results({ result }: { result: SearchResult }) {
+export function Results({
+  result,
+  onOpen,
+}: {
+  result: SearchResult;
+  onOpen: (section: number) => void;
+}) {
   if (result.originStops === 0)
     return (
       <p className="box" role="status">
@@ -235,7 +180,7 @@ export function Results({ result }: { result: SearchResult }) {
       ) : (
         <ol className="hits">
           {result.hits.map((h, i) => (
-            <Hit key={h.section} hit={h} rank={i + 1} result={result} />
+            <Hit key={h.section} hit={h} rank={i + 1} result={result} onOpen={onOpen} />
           ))}
         </ol>
       )}
