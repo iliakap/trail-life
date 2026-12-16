@@ -77,6 +77,8 @@ export const LAST_BUS_WARNING_MINUTES = 60;
 export const DEFAULT_RESULT_LIMIT = 50;
 /** Most other sections of the same trail kept with a result (SearchHit.otherOptions). */
 export const MAX_OTHER_OPTIONS = 5;
+/** Trails past `limit` that are also built and rescored before the cut (see searchHikes). */
+export const RESCORE_EXTRA_TRAILS = 5;
 /**
  * Another section of the same trail is an "other option" only if at most this share of it
  * (or of a chosen one, whichever is shorter) runs over a stretch already chosen.
@@ -1130,7 +1132,11 @@ export function searchHikes(
   for (let g = 0; g < G; g++) if (trailBest[g]! >= 0) ranked.push(g);
   const feasibleTrails = ranked.length;
   ranked.sort((a, b) => trailScore[b]! - trailScore[a]! || trailBest[a]! - trailBest[b]!);
-  const shown = ranked.slice(0, params.limit ?? DEFAULT_RESULT_LIMIT);
+  // The scan's score is of the fastest journeys; the hits are rescored from the journeys shown
+  // (buildHit). So take a few more than `limit` by the scan's score, rescore them all, sort,
+  // and cut to `limit`: a trail just below the cut can move in.
+  const limitShown = params.limit ?? DEFAULT_RESULT_LIMIT;
+  const shown = ranked.slice(0, limitShown + RESCORE_EXTRA_TRAILS);
   const others = otherOptions(prep, scan, shown, trailBest);
   timings.sections = now() - t;
 
@@ -1156,16 +1162,16 @@ export function searchHikes(
       desired: (range.min + range.max) / 2,
       isFriday,
     });
-  // The scan ranked by the fastest journeys; the hits carry the score of the journeys shown
-  // (buildHit), so re-sort by it. Array.sort is stable: ties keep the scan's order.
+  // Array.sort is stable: ties keep the scan's order.
   const byScore = (a: SearchHit, b: SearchHit) => b.score - a.score;
   const hits = shown
-    .map((g, r) => {
-      const hit = hitFor(trailBest[g]!);
+    .map((g, r) => ({ hit: hitFor(trailBest[g]!), r }))
+    .sort((a, b) => byScore(a.hit, b.hit))
+    .slice(0, limitShown)
+    .map(({ hit, r }) => {
       hit.otherOptions = others[r]!.map(hitFor).sort(byScore);
       return hit;
-    })
-    .sort(byScore);
+    });
   timings.results = now() - t;
 
   const result: SearchResult = {
