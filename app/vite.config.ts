@@ -1,5 +1,6 @@
 import { createReadStream, statSync } from 'node:fs';
 import { join, normalize, resolve, sep } from 'node:path';
+import basicSsl from '@vitejs/plugin-basic-ssl';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
@@ -58,7 +59,9 @@ const dataDir = process.env.TRAIL_DATA_DIR ?? resolve(import.meta.dirname, '../d
 export default defineConfig({
   // Relative base: the build works from any path (GitHub Pages project site, file server).
   base: './',
-  plugins: [react(), serveData(dataDir)],
+  // DEV_HTTPS=1 (pnpm dev:https): a self-signed certificate, so a phone on the LAN gets a secure
+  // context (navigator.geolocation needs one). Plain `pnpm dev` stays HTTP.
+  plugins: [react(), serveData(dataDir), ...(process.env.DEV_HTTPS ? [basicSsl()] : [])],
   worker: { format: 'es' },
   build: { outDir: resolve(import.meta.dirname, '../dist/app'), emptyOutDir: true },
   test: { environment: 'node' },

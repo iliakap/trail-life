@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "pnpm --filter @trail-transit/app dev",
+    "dev:https": "DEV_HTTPS=1 pnpm --filter @trail-transit/app dev",
     "build:app": "pnpm --filter @trail-transit/app build",
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
     "lint": "eslint .",
