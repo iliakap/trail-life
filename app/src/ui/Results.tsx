@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from 'react';
 import { weekdayOf } from '@trail-transit/shared';
-import { t, type MessageKey } from '../i18n.ts';
+import { arrow, num, t, tp } from '../i18n.ts';
 import type { Relaxation, SearchHit, SearchLeg, SearchResult } from '../protocol.ts';
 import { clock, duration, km } from './format.ts';
 import { lineLabel } from './legs.ts';
@@ -12,7 +12,7 @@ function lines(legs: SearchLeg[]): string {
   const names = legs.flatMap((l) =>
     l.kind !== 'ride' ? [] : [l.routeType === 2 ? lineLabel(l) : l.line],
   );
-  return names.length > 0 ? names.join(' → ') : t('results.walkOnly');
+  return names.length > 0 ? names.join(` ${arrow()} `) : t('results.walkOnly');
 }
 
 /** Below this the margin reads as "to spare"; above it, as time "until the last ride". */
@@ -52,7 +52,7 @@ function Hit({
           <span className="rank">{rank}.</span> <TrailName hit={h} />
         </div>
         <div className="hit-facts">
-          {km(h.trailM)} · {t('results.climb', { m: Math.round(h.climbM) })} ·{' '}
+          {km(h.trailM)} · {t('results.climb', { m: num(Math.round(h.climbM)) })} ·{' '}
           {t('results.hike', { d: duration(h.hikeMinutes) })}
           {h.isLoop && <> · {t('results.lap', { km: km(h.pieceLengthM) })}</>}
         </div>
@@ -74,15 +74,11 @@ function Hit({
         </div>
         <Warnings hit={h} date={result.date} />
         <div className="hit-more" aria-hidden="true">
-          {t('results.openDetails')} ›
+          {t('results.openDetails')} <span className="flip">›</span>
         </div>
       </div>
       {h.otherOptions.length > 0 && (
-        <div className="hit-others">
-          {h.otherOptions.length === 1
-            ? t('results.moreOption')
-            : t('results.moreOptions', { n: h.otherOptions.length })}
-        </div>
+        <div className="hit-others">{tp('results.moreOptions', h.otherOptions.length)}</div>
       )}
     </li>
   );
@@ -90,23 +86,20 @@ function Hit({
 
 function relaxationText(r: Relaxation): string {
   const n = r.trails;
-  const k = (base: string) => `${base}.${n === 1 ? 'one' : 'other'}` as MessageKey;
   switch (r.kind) {
     case 'transport':
-      return t(k('results.relaxTransport'), { n, d: duration(r.maxTransportMinutes) });
+      return tp('results.relaxTransport', n, { d: duration(r.maxTransportMinutes) });
     case 'hikeRange':
-      return t(k('results.relaxHikeRange'), {
-        n,
+      return tp('results.relaxHikeRange', n, {
         min: duration(r.hikeMinutes.min),
         max: duration(r.hikeMinutes.max),
       });
     case 'homeBy':
-      return t(k('results.relaxHomeBy'), {
-        n,
+      return tp('results.relaxHomeBy', n, {
         time: r.homeBy === 24 * 60 ? t('form.midnight').toLowerCase() : clock(r.homeBy),
       });
     case 'departure':
-      return t(k('results.relaxDeparture'), { n, time: clock(r.earliestDeparture) });
+      return tp('results.relaxDeparture', n, { time: clock(r.earliestDeparture) });
   }
 }
 
@@ -147,11 +140,11 @@ export function Results({
     );
   return (
     <section className="box results" aria-live="polite">
-      <h2>{t('results.title', { n: result.hits.length })}</h2>
+      <h2>{tp('results.title', result.hits.length)}</h2>
       <p className="hint" hidden={result.hits.length === 0}>
         {t('results.meta', {
-          ms: Math.round(result.elapsedMs),
-          trails: result.feasibleTrails,
+          ms: num(Math.round(result.elapsedMs)),
+          trails: num(result.feasibleTrails),
         })}
       </p>
       {result.hits.length === 0 ? (

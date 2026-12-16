@@ -37,6 +37,7 @@ const ride = (a: number, b: number, dep: number, arr: number): SearchLeg => ({
   longName: '',
   routeType: 3,
   agency: 'Egged',
+  agencyHe: 'אגד',
   from: stop(a),
   to: stop(b),
   departure: dep,

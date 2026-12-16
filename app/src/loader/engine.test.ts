@@ -19,7 +19,7 @@ function fakeFetch(files: Map<string, Uint8Array>) {
   const requested: string[] = [];
   const fn = ((input: string | URL | Request) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    const path = url.slice(BASE.length);
+    const path = url.slice(BASE.length).split('?')[0] ?? '';
     requested.push(path);
     const bytes = files.get(path);
     return Promise.resolve(

@@ -2,7 +2,7 @@
 // legs in Google Maps, and the other sections of the same trail. Opened from a result card
 // (App.tsx keeps the open section in the URL hash, so the browser's back button closes it).
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { t } from '../i18n.ts';
+import { arrow, num, t, useLang } from '../i18n.ts';
 import type { SearchHit, SectionGeometry } from '../protocol.ts';
 import type { DataClient } from '../worker/client.ts';
 import { detailModel, googleMapsLink, type LatLon, type Step } from './detail.ts';
@@ -76,7 +76,9 @@ export function Detail({
     };
   }, [client, hit]);
 
-  const model = useMemo(() => detailModel(hit), [hit]);
+  // The step texts are in the current language.
+  const lang = useLang();
+  const model = useMemo(() => detailModel(hit), [hit, lang]);
   const stopAt = (stop: number): LatLon | undefined => {
     const s = geo.status === 'ready' ? geo.geometry.stops.find((x) => x.stop === stop) : undefined;
     return s ? [s.lat, s.lon] : undefined;
@@ -88,13 +90,16 @@ export function Detail({
   return (
     <section className="box detail" data-testid="detail">
       <button type="button" className="back" name="back" onClick={onBack}>
-        ← {t('detail.back')}
+        <span className="flip" aria-hidden="true">
+          ←
+        </span>{' '}
+        {t('detail.back')}
       </button>
       <h2 className="detail-name">
         <TrailName hit={hit} />
       </h2>
       <p className="detail-facts">
-        {km(hit.trailM)} · {t('results.climb', { m: Math.round(hit.climbM) })} ·{' '}
+        {km(hit.trailM)} · {t('results.climb', { m: num(Math.round(hit.climbM)) })} ·{' '}
         {t('results.hike', { d: duration(hit.hikeMinutes) })}
         {hit.isLoop && <> · {t('results.lap', { km: km(hit.pieceLengthM) })}</>}
       </p>
@@ -171,7 +176,8 @@ export function Detail({
                 >
                   {t('results.option', {
                     km: km(o.trailM),
-                    m: Math.round(o.climbM),
+                    m: num(Math.round(o.climbM)),
+                    arrow: arrow(),
                     d: duration(o.hikeMinutes),
                     from: stopLabel(o.startStop),
                     to: stopLabel(o.endStop),

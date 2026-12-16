@@ -195,7 +195,9 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
       fetch: (input: string | URL | Request) => {
         const url =
           typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        return Promise.resolve(new Response(readDataFile(dir, url.slice(base.length)) as BodyInit));
+        return Promise.resolve(
+          new Response(readDataFile(dir, url.slice(base.length).split('?')[0] ?? '') as BodyInit),
+        );
       },
     });
     await engine.load(weekday, () => undefined);

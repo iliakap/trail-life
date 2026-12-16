@@ -34,6 +34,7 @@ import type {
   WorkerErrorInfo,
 } from '../protocol.ts';
 import { sectionGeometry } from './geometry.ts';
+import { dataFileUrl } from './urls.ts';
 
 /** An error with a kind the UI can explain. */
 export class LoadError extends Error {
@@ -116,7 +117,7 @@ export class DataEngine {
     onProgress: ProgressFn,
     counter: { bytes: number },
   ): Promise<Uint8Array> {
-    const url = new URL(file.path, this.#opts.manifestUrl).href;
+    const url = dataFileUrl(this.#opts.manifestUrl, file);
     const report = (loaded: number, done: boolean) => {
       onProgress({ stage, loaded, total: file.bytes, done });
     };

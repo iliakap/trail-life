@@ -2,6 +2,7 @@ import { createReadStream, statSync } from 'node:fs';
 import { join, normalize, resolve, sep } from 'node:path';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
@@ -61,7 +62,47 @@ export default defineConfig({
   base: './',
   // DEV_HTTPS=1 (pnpm dev:https): a self-signed certificate, so a phone on the LAN gets a secure
   // context (navigator.geolocation needs one). Plain `pnpm dev` stays HTTP.
-  plugins: [react(), serveData(dataDir), ...(process.env.DEV_HTTPS === '1' ? [basicSsl()] : [])],
+  plugins: [
+    react(),
+    serveData(dataDir),
+    // Installable app + offline (DESIGN §4, §9 step 4). The worker is src/sw/sw.ts; the plugin
+    // builds it and injects the app shell's file list. Registered by src/pwa.ts.
+    VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src/sw',
+      filename: 'sw.ts',
+      injectRegister: false,
+      manifestFilename: 'manifest.webmanifest',
+      manifest: {
+        name: 'Trail Transit',
+        short_name: 'TrailTransit',
+        description: 'Hikes you can reach by public transport and get home from the same day.',
+        id: './',
+        start_url: './',
+        scope: './',
+        display: 'standalone',
+        theme_color: '#2f7d4f',
+        background_color: '#ffffff',
+        icons: [
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          {
+            src: 'icons/icon-maskable-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
+      },
+      injectManifest: {
+        rollupFormat: 'iife',
+        // JS, CSS, HTML, icons, the lazy MapView chunk and the MapLibre worker (.mjs).
+        globPatterns: ['**/*.{js,mjs,css,html,png,webmanifest}'],
+        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+      },
+    }),
+    ...(process.env.DEV_HTTPS === '1' ? [basicSsl()] : []),
+  ],
   worker: { format: 'es' },
   build: { outDir: resolve(import.meta.dirname, '../dist/app'), emptyOutDir: true },
   test: { environment: 'node' },

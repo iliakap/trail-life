@@ -1,6 +1,6 @@
-// Display formats for times and durations (English for now, like i18n.ts).
+// Display formats for times, durations and distances (the wording and numbers follow i18n.ts).
 import { formatTime } from '@trail-transit/shared';
-import { t } from '../i18n.ts';
+import { num, t } from '../i18n.ts';
 
 /** A time of the service day: "08:05", or "00:40 (next day)" past midnight. */
 export function clock(minutes: number): string {
@@ -18,9 +18,9 @@ export function duration(minutes: number): string {
   return t('duration.hMin', { h, m: r });
 }
 
-/** "12.3 km" */
+/** "12.3 km" / "12.3 ק״מ" */
 export function km(meters: number): string {
-  return t('distance.km', { km: (meters / 1000).toFixed(1) });
+  return t('distance.km', { km: num(meters / 1000, 1, true) });
 }
 
 /** "HH:MM" from an <input type="time"> to minutes, or undefined. */

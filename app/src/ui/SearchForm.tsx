@@ -1,7 +1,7 @@
 import { useRef, useState, type SyntheticEvent } from 'react';
 import { weekdayOf, type Manifest } from '@trail-transit/shared';
-import { t } from '../i18n.ts';
-import { CITIES } from './cities.ts';
+import { locale, t } from '../i18n.ts';
+import { CITIES, cityName } from './cities.ts';
 import { duration } from './format.ts';
 
 /** The form's inputs, as the controls hold them. */
@@ -42,10 +42,9 @@ const TRANSPORT_OPTIONS = [30, 45, 60, 90, 120, 150, 180, 240];
 const HIKE_OPTIONS = [60, 120, 180, 240, 300, 360, 420, 480, 600];
 const HOME_BY_OPTIONS = [16, 17, 18, 19, 20, 21, 22, 23, 24].map((h) => h * 60);
 
-const weekday = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'UTC' });
-
-/** "Tue 2026-12-15" */
+/** "Tue 2026-12-15", the weekday in the current language. */
 export function dateLabel(iso: string): string {
+  const weekday = new Intl.DateTimeFormat(locale(), { weekday: 'short', timeZone: 'UTC' });
   return `${weekday.format(new Date(`${iso}T00:00:00Z`))} ${iso}`;
 }
 
@@ -184,7 +183,7 @@ export function SearchForm(props: {
             <option value="">{t('location.choose')}</option>
             {CITIES.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name}
+                {cityName(c)}
               </option>
             ))}
           </select>

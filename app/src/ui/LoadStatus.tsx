@@ -19,11 +19,28 @@ const errorKey = {
   unknown: 'error.unknown',
 } as const satisfies Record<WorkerErrorInfo['kind'], MessageKey>;
 
-function ErrorBox({ error, onRetry }: { error: WorkerErrorInfo; onRetry: () => void }) {
+/**
+ * True when a network error means "no connection": the browser says it is offline, or the fetch
+ * itself failed (an HTTP error status such as 404 means the server answered).
+ */
+export function isOffline(error: WorkerErrorInfo, online: boolean): boolean {
+  return error.kind === 'network' && (!online || !/: HTTP \d{3}$/.test(error.message));
+}
+
+function ErrorBox({
+  error,
+  onRetry,
+  offlineText,
+}: {
+  error: WorkerErrorInfo;
+  onRetry: () => void;
+  /** Shown instead of the technical message when a network failure happened while offline. */
+  offlineText?: string;
+}) {
   return (
-    <div className="box error" role="alert">
+    <div className="box error" role="alert" data-testid={offlineText ? 'offline-error' : undefined}>
       <strong>{t('error.title')}</strong>
-      <p>{t(errorKey[error.kind], { message: error.message })}</p>
+      <p>{offlineText ?? t(errorKey[error.kind], { message: error.message })}</p>
       <button type="button" onClick={onRetry}>
         {t('error.retry')}
       </button>
@@ -40,18 +57,37 @@ export function LoadStatus(props: {
   manifest: ManifestStatus;
   load: LoadState;
   date: string;
+  /** False when the device has no connection (a network error is then explained as that). */
+  online: boolean;
   onRetry: () => void;
 }) {
   const { manifest, load } = props;
   if (manifest.status === 'error')
-    return <ErrorBox error={manifest.error} onRetry={props.onRetry} />;
+    return (
+      <ErrorBox
+        error={manifest.error}
+        onRetry={props.onRetry}
+        {...(isOffline(manifest.error, props.online)
+          ? { offlineText: t('offline.noManifest') }
+          : {})}
+      />
+    );
   if (manifest.status === 'loading')
     return (
       <p className="status" role="status">
         {t('status.manifest')}
       </p>
     );
-  if (load.status === 'error') return <ErrorBox error={load.error} onRetry={props.onRetry} />;
+  if (load.status === 'error')
+    return (
+      <ErrorBox
+        error={load.error}
+        onRetry={props.onRetry}
+        {...(isOffline(load.error, props.online)
+          ? { offlineText: t('offline.noDay', { date: props.date }) }
+          : {})}
+      />
+    );
   if (load.status === 'loading') {
     const p = current(load.progress);
     const ratio = p?.total ? Math.min(1, p.loaded / p.total) : undefined;

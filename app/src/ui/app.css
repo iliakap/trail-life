@@ -36,6 +36,36 @@ body {
   color: var(--accent);
 }
 
+.header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+button.small {
+  min-height: 2.25rem;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.9rem;
+}
+
+.badge {
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--error);
+  border-radius: 1rem;
+  color: var(--error);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .header p {
   margin: 0.25rem 0 0;
   font-size: 0.9rem;
@@ -277,7 +307,7 @@ details > summary {
 
 .legs ol {
   margin: 0;
-  padding-left: 1.3rem;
+  padding-inline-start: 1.3rem;
 }
 
 .options {
@@ -287,12 +317,12 @@ details > summary {
 
 .options ul {
   margin: 0.2rem 0 0;
-  padding-left: 1.2rem;
+  padding-inline-start: 1.2rem;
   overflow-wrap: anywhere;
 }
 
 .empty ul {
-  padding-left: 1.2rem;
+  padding-inline-start: 1.2rem;
 }
 
 .hit-warn {
@@ -464,4 +494,70 @@ details > summary {
   text-align: start;
   font-size: 0.85rem;
   overflow-wrap: anywhere;
+}
+
+/* Arrows and chevrons point along the reading direction. */
+[dir='rtl'] .flip {
+  display: inline-block;
+  transform: scaleX(-1);
+}
+
+/* A button that reads as a link (the footer's About). */
+button.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  font-size: inherit;
+}
+
+/* The About sheet. */
+.about {
+  inline-size: min(34rem, calc(100% - 1.5rem));
+  max-block-size: calc(100dvh - 1.5rem);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  overflow: auto;
+}
+
+.about::backdrop {
+  background: #0007;
+}
+
+.about-body {
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.about h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.2rem;
+  color: var(--accent);
+}
+
+.about h3 {
+  margin: 1rem 0 0.25rem;
+  font-size: 1rem;
+}
+
+.about p {
+  margin: 0.25rem 0;
+}
+
+.about ul {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+}
+
+.about button.primary {
+  margin-block-start: 1rem;
+  inline-size: 100%;
+}
+
+/* The map keeps its own layout (controls, attribution) whatever the page direction. */
+.map {
+  direction: ltr;
 }

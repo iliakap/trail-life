@@ -1,18 +1,21 @@
-import { t } from '../i18n.ts';
+import { getLang, t } from '../i18n.ts';
 import type { SearchHit } from '../protocol.ts';
 
-/** The English name to show and whether it was generated (must be marked, DESIGN §6.3). */
+/**
+ * The name to show in the current language and whether it was generated (must be marked,
+ * DESIGN §6.3). Hebrew shows the Hebrew name; English the English one, else the Hebrew one.
+ */
 export function displayName(h: SearchHit): { name: string; generated: boolean } {
-  return h.nameEn !== undefined
-    ? { name: h.nameEn, generated: h.nameEnGenerated }
-    : { name: h.name, generated: h.nameGenerated };
+  return getLang() === 'he' || h.nameEn === undefined
+    ? { name: h.name, generated: h.nameGenerated }
+    : { name: h.nameEn, generated: h.nameEnGenerated };
 }
 
 export function TrailName({ hit }: { hit: SearchHit }) {
   const { name, generated } = displayName(hit);
   return (
     <>
-      <span className={generated ? 'generated' : undefined}>{name}</span>
+      <bdi className={generated ? 'generated' : undefined}>{name}</bdi>
       {generated && <small className="tag">{t('results.generated')}</small>}
       {hit.isLoop && <small className="tag">{t('results.loop')}</small>}
     </>

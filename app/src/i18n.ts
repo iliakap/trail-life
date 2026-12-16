@@ -1,5 +1,10 @@
-// A tiny translation helper. English only for now; add a dictionary and a locale switch for
-// Hebrew later (components only ever call t()).
+// A tiny translation helper: English and Hebrew dictionaries, the current language (browser
+// default, switchable, remembered in localStorage) and locale-aware formatting. Components only
+// call t() / tp(), and re-render on a change through useLang().
+import { useSyncExternalStore } from 'react';
+
+export type Lang = 'en' | 'he';
+
 const en = {
   'app.title': 'Trail Transit',
   'app.tagline': 'Hikes you can reach by public transport and get home from the same day.',
@@ -52,7 +57,8 @@ const en = {
   'form.searching': 'Searching…',
   'form.needOrigin': 'Choose a starting point first.',
   'form.departurePast': '{time} has already passed today: searching from now ({now}).',
-  'results.title': '{n} hikes',
+  'results.title.one': '1 hike',
+  'results.title.other': '{n} hikes',
   'results.meta': 'Searched in {ms} ms; {trails} trails fit, the best stretch of each shown.',
   'results.empty': 'No hikes fit.',
   'results.checkRuns': 'Check this runs: Shabbat ends ≈ {time}',
@@ -88,9 +94,10 @@ const en = {
   'results.lastBus': 'Last bus {time}: under an hour to spare.',
   'results.lastBusShabbat': 'Last bus before Shabbat {time}: under an hour to spare.',
   'results.openDetails': 'Map and legs',
-  'results.moreOptions': '+{n} more options on this trail',
-  'results.moreOption': '+1 more option on this trail',
-  'results.option': '{km}, +{m} m, ≈ {d} (est.) · {from} → {to} · leave {leave} · last ride {last}',
+  'results.moreOptions.one': '+1 more option on this trail',
+  'results.moreOptions.other': '+{n} more options on this trail',
+  'results.option':
+    '{km}, +{m} m, ≈ {d} (est.) · {from} {arrow} {to} · leave {leave} · last ride {last}',
   'detail.back': 'Back to results',
   'detail.times': 'Leave home {leave}; the last ride home is at {last}.',
   'detail.openIn': 'Open the transit legs in Google Maps',
@@ -127,15 +134,325 @@ const en = {
   'duration.hMin': '{h} h {m} min',
   'distance.km': '{km} km',
   'error.retry': 'Try again',
+  'lang.switchTo': 'עברית',
+  'lang.switchLabel': 'Switch the language to Hebrew',
+  'about.open': 'About',
+  'about.title': 'About Trail Transit',
+  'about.close': 'Close',
+  'about.disclaimerTitle': 'Before you go',
+  'about.disclaimer':
+    'Trail Transit is for planning only. Check the schedules and the trail conditions before you leave, and use your own judgement.',
+  'about.noAlerts':
+    'The app has no live alerts: it does not warn about heat, flash floods, closed trails or firing zones. Timetables can change after the data was built.',
+  'about.creditsTitle': 'Data and credits',
+  'about.osm': 'OpenStreetMap contributors',
+  'about.osmDesc': 'trails, names and map data, under the Open Database License',
+  'about.mot': 'Israel Ministry of Transport',
+  'about.motDesc': 'public transport timetables (GTFS)',
+  'about.srtm': 'SRTM',
+  'about.srtmDesc': 'elevation data, used for climb and hiking time',
+  'about.otm': 'OpenTopoMap',
+  'about.otmDesc': 'map tiles (CC-BY-SA)',
+  'about.builtTitle': 'This copy',
+  'about.dataBuilt': 'Data built: {date}',
+  'about.version': 'App version: {version}',
+  'about.versionUnknown': 'unknown',
+  'offline.badge': 'Offline',
+  'offline.title': 'No connection: working with the data saved on this device.',
+  'offline.noDay':
+    'You are offline, and the timetable for {date} is not saved on this device. Pick a day you opened before, or reconnect.',
+  'offline.noManifest':
+    'You are offline, and the app has not saved its data yet. Connect once and load a day; after that it works offline.',
   'footer.disclaimer':
     'For planning only: check schedules and trail conditions before you go. No live alerts.',
   'footer.credits': '© OpenStreetMap contributors · Data: Israel Ministry of Transport',
+  'footer.about': 'About, credits and disclaimer',
   'footer.built': 'Data built {date}',
 } as const;
 
 export type MessageKey = keyof typeof en;
 
+const he: Record<MessageKey, string> & Record<string, string> = {
+  'app.title': 'Trail Transit',
+  'app.tagline': 'טיולים שאפשר להגיע אליהם בתחבורה ציבורית ולחזור מהם באותו יום.',
+  'date.label': 'תאריך',
+  'status.manifest': 'קוראים את רשימת הנתונים…',
+  'status.loading': 'טוענים {stage}…',
+  'status.ready': 'הנתונים נטענו ל-{date}',
+  'status.dayOnly': 'רק קובץ היום הורד; התחנות, הקווים והשבילים נשארו מהטעינה הקודמת.',
+  'stage.meta': 'שמות תחנות וקווים',
+  'stage.trails': 'שבילים',
+  'stage.day': 'לוח זמנים',
+  'stage.check': 'בדיקת עקביות',
+  'stage.index': 'טבלאות חיפוש',
+  'summary.title': 'הנתונים שנטענו',
+  'summary.stops': 'תחנות',
+  'summary.routes': 'קווים',
+  'summary.patterns': 'מסלולי קו',
+  'summary.trips': 'נסיעות',
+  'summary.pieces': 'קטעי שביל',
+  'summary.accessPoints': 'נקודות גישה',
+  'summary.sections': 'מקטעי שביל',
+  'summary.downloaded': 'הורדו',
+  'summary.time': 'זמן',
+  'summary.noTrails': 'עדיין אין נתוני שבילים בגרסה הזאת.',
+  'error.title': 'לא ניתן לטעון את הנתונים',
+  'error.network': 'בעיית רשת: {message}',
+  'error.hash': 'קובץ נתונים אינו תואם לסכום הביקורת שלו: {message}',
+  'error.format': 'קובץ נתונים פגום או בפורמט שאינו נתמך: {message}',
+  'error.consistency': 'קובצי הנתונים הם מגרסאות שונות: {message}',
+  'error.unknown': 'שגיאה לא צפויה: {message}',
+  'error.cancelled': 'בוטל: {message}',
+  'error.search': 'החיפוש נכשל: {message}',
+  'location.label': 'נקודת מוצא',
+  'location.useMine': 'המיקום שלי',
+  'location.locating': 'מאתרים את המיקום…',
+  'location.using': 'משתמשים במיקום שלך (בטווח של כ-{m} מ׳).',
+  'location.denied': 'ההרשאה למיקום נדחתה. בחרו עיר.',
+  'location.unavailable': 'המיקום אינו זמין במכשיר הזה. בחרו עיר.',
+  'location.failed': 'לא הצלחנו לאתר את המיקום. בחרו עיר.',
+  'location.city': 'או בחרו עיר',
+  'location.choose': 'בחירת עיר…',
+  'form.departure': 'יציאה מ-',
+  'form.homeBy': 'חזרה עד',
+  'form.homeByAny': 'בכל שעה',
+  'form.midnight': 'חצות',
+  'form.transport': 'זמן נסיעה מרבי לכל כיוון',
+  'form.hikeMin': 'הליכה של לפחות',
+  'form.hikeMax': 'הליכה של לכל היותר',
+  'form.search': 'חיפוש טיולים',
+  'form.searching': 'מחפשים…',
+  'form.needOrigin': 'קודם בוחרים נקודת מוצא.',
+  'form.departurePast': 'השעה {time} כבר עברה היום: מחפשים מעכשיו ({now}).',
+  'results.title.one': 'טיול אחד',
+  'results.title.other': '{n} טיולים',
+  'results.meta': 'החיפוש ארך {ms} מ״ש; {trails} שבילים מתאימים, ומוצג הקטע הטוב ביותר של כל אחד.',
+  'results.empty': 'לא נמצאו טיולים מתאימים.',
+  'results.checkRuns': 'כדאי לוודא שיש תחבורה: השבת מסתיימת בערך ב-{time}',
+  'results.checkRunsStarts': 'כדאי לוודא שיש תחבורה: השבת נכנסת בערך ב-{time}',
+  'results.emptyTry':
+    'אפשר לנסות לצאת מוקדם יותר, לאפשר יותר זמן נסיעה, טווח הליכה רחב יותר או שעת חזרה מאוחרת יותר.',
+  'results.relaxTransport.one': 'טיול אחד היה מתאים עם עד {d} נסיעה לכל כיוון.',
+  'results.relaxTransport.other': '{n} טיולים היו מתאימים עם עד {d} נסיעה לכל כיוון.',
+  'results.relaxHikeRange.one': 'טיול אחד היה מתאים עם הליכה של {min} עד {max}.',
+  'results.relaxHikeRange.other': '{n} טיולים היו מתאימים עם הליכה של {min} עד {max}.',
+  'results.relaxHomeBy.one': 'טיול אחד היה מתאים אם חוזרים הביתה עד {time}.',
+  'results.relaxHomeBy.other': '{n} טיולים היו מתאימים אם חוזרים הביתה עד {time}.',
+  'results.relaxDeparture.one': 'טיול אחד היה מתאים ביציאה ב-{time}.',
+  'results.relaxDeparture.other': '{n} טיולים היו מתאימים ביציאה ב-{time}.',
+  'results.relaxNone': 'שינוי אחד בלבד לא יעזור: גם אז שום דבר לא מתאים.',
+  'results.saturday': 'שבת: התחבורה הציבורית ברובה לא פועלת עד צאת השבת בערב.',
+  'results.noStops': 'אין תחנות אוטובוס או רכבת במרחק של עד קילומטר מנקודת המוצא.',
+  'results.generated': 'שם שנוצר אוטומטית',
+  'results.climb': 'עלייה של {m} מ׳',
+  'results.hike': 'זמן הליכה משוער: {d} (כולל ההליכה אל השביל וממנו)',
+  'results.loop': 'מסלול מעגלי',
+  'results.lap': 'הקפה של {km}',
+  'results.leave': 'יציאה {time}',
+  'results.trailStart': 'בשביל ב-{time}',
+  'results.lastRide': 'נסיעה אחרונה הביתה {time}',
+  'results.untilLastRide': '{d} עד הנסיעה האחרונה',
+  'results.homeAfterHike': 'בבית בערך ב-{time} אם יוצאים מיד בתום הטיול',
+  'results.margin': 'מרווח של {d}',
+  'results.lines': 'קווים: {out} · חזרה {back}',
+  'results.walkOnly': 'הליכה',
+  'results.train': 'רכבת',
+  'results.lastBus': 'האוטובוס האחרון ב-{time}: פחות משעה של מרווח.',
+  'results.lastBusShabbat': 'האוטובוס האחרון לפני שבת ב-{time}: פחות משעה של מרווח.',
+  'results.openDetails': 'מפה ופרטי הדרך',
+  'results.moreOptions.one': 'עוד אפשרות אחת בשביל הזה',
+  'results.moreOptions.two': 'עוד שתי אפשרויות בשביל הזה',
+  'results.moreOptions.other': 'עוד {n} אפשרויות בשביל הזה',
+  'results.option':
+    '{km}, עלייה של {m} מ׳, כ-{d} (משוער) · {from} {arrow} {to} · יציאה {leave} · נסיעה אחרונה {last}',
+  'detail.back': 'חזרה לתוצאות',
+  'detail.times': 'יציאה מהבית {leave}; הנסיעה האחרונה הביתה ב-{last}.',
+  'detail.openIn': 'פתיחת קטעי התחבורה הציבורית ב-Google Maps',
+  'detail.googleOut': 'הדרך לשם: מהבית אל {stop}',
+  'detail.googleBack': 'הדרך חזרה: מ-{stop} אל הבית',
+  'detail.linkNote': 'Google Maps בוחר שעת יציאה בעצמו: כדאי לבדוק שהיא תואמת לשעות שלמעלה.',
+  'detail.others': 'קטעים אחרים של השביל הזה',
+  'map.label': 'מפת הטיול',
+  'map.loading': 'טוענים את המפה…',
+  'map.failed': 'לא ניתן היה להכין את המפה.',
+  'map.unsupported': 'המפה דורשת WebGL, שהדפדפן הזה לא מספק.',
+  'map.start': 'התחלה',
+  'map.end': 'סוף',
+  'map.stop': 'תחנה',
+  'map.walk': 'הליכה',
+  'map.transit': 'תחבורה ציבורית (קו ישר)',
+  'legs.out': 'הדרך לשם',
+  'legs.afterHike': 'הדרך הביתה המוקדמת ביותר, ביציאה מיד בתום הטיול',
+  'legs.lastRide': 'הנסיעה האחרונה הביתה',
+  'legs.wayHome': 'הדרך הביתה (גם הנסיעה האחרונה)',
+  'legs.stopCode': '{name} [{code}]',
+  'legs.line': 'קו {line}',
+  'legs.ride': '{line} ({agency}) מ{from} ב-{dep} אל {to} ב-{arr}',
+  'legs.rideNoAgency': '{line} מ{from} ב-{dep} אל {to} ב-{arr}',
+  'legs.walkToStop': 'הליכה של {d} אל {stop}',
+  'legs.walkToTrail': 'הליכה של {d} ({km}) אל השביל',
+  'legs.walkFromTrail': 'הליכה של {d} ({km}) מהשביל אל {stop}',
+  'legs.walkHome': 'הליכה של {d} הביתה, הגעה ב-{time}',
+  'legs.home': 'בבית ב-{time}',
+  'legs.hike': 'טיול של {km}, עלייה של {m} מ׳, כ-{d} (משוער) ({from} – {to})',
+  'time.nextDay': '{time} (למחרת)',
+  'duration.min': '{m} דק׳',
+  'duration.h': '{h} ש׳',
+  'duration.hMin': '{h} ש׳ {m} דק׳',
+  'distance.km': '{km} ק״מ',
+  'error.retry': 'נסו שוב',
+  'lang.switchTo': 'English',
+  'lang.switchLabel': 'החלפת השפה לאנגלית',
+  'about.open': 'אודות',
+  'about.title': 'אודות Trail Transit',
+  'about.close': 'סגירה',
+  'about.disclaimerTitle': 'לפני שיוצאים',
+  'about.disclaimer':
+    'Trail Transit נועד לתכנון בלבד. בדקו את לוחות הזמנים ואת מצב השבילים לפני היציאה, והשתמשו בשיקול דעת משלכם.',
+  'about.noAlerts':
+    'באפליקציה אין התראות בזמן אמת: היא לא מזהירה מפני חום, שיטפונות פתאומיים, שבילים סגורים או שטחי אש. לוחות הזמנים עשויים להשתנות אחרי בניית הנתונים.',
+  'about.creditsTitle': 'נתונים וקרדיטים',
+  'about.osm': 'תורמי OpenStreetMap',
+  'about.osmDesc': 'שבילים, שמות ונתוני מפה, ברישיון מאגר המידע הפתוח',
+  'about.mot': 'משרד התחבורה',
+  'about.motDesc': 'לוחות זמנים של התחבורה הציבורית (GTFS)',
+  'about.srtm': 'SRTM',
+  'about.srtmDesc': 'נתוני גובה, לחישוב העלייה וזמן ההליכה',
+  'about.otm': 'OpenTopoMap',
+  'about.otmDesc': 'אריחי המפה (CC-BY-SA)',
+  'about.builtTitle': 'הגרסה הזאת',
+  'about.dataBuilt': 'הנתונים נבנו ב-{date}',
+  'about.version': 'גרסת האפליקציה: {version}',
+  'about.versionUnknown': 'לא ידועה',
+  'offline.badge': 'לא מחובר',
+  'offline.title': 'אין חיבור: עובדים עם הנתונים ששמורים במכשיר.',
+  'offline.noDay':
+    'אין חיבור, ולוח הזמנים של {date} לא שמור במכשיר. בחרו יום שפתחתם בעבר, או התחברו מחדש.',
+  'offline.noManifest':
+    'אין חיבור, והאפליקציה עדיין לא שמרה את הנתונים. התחברו פעם אחת וטענו יום; מאותו רגע היא עובדת גם בלי חיבור.',
+  'footer.disclaimer':
+    'לתכנון בלבד: בדקו לוחות זמנים ומצב שבילים לפני היציאה. אין התראות בזמן אמת.',
+  'footer.credits': '© תורמי OpenStreetMap · נתונים: משרד התחבורה',
+  'footer.about': 'אודות, קרדיטים והבהרות',
+  'footer.built': 'הנתונים נבנו ב-{date}',
+};
+
+const dictionaries: Record<Lang, Record<string, string>> = { en, he };
+
+const STORAGE_KEY = 'trail-transit.lang';
+
+/** Hebrew if the browser's first language is Hebrew ("he", "iw", "he-IL"), else English. */
+export function detectLang(languages: readonly string[] | undefined): Lang {
+  const first = languages?.[0]?.toLowerCase() ?? '';
+  return /^(he|iw)(-|_|$)/.test(first) ? 'he' : 'en';
+}
+
+function storedLang(): Lang | undefined {
+  try {
+    const v = localStorage.getItem(STORAGE_KEY);
+    return v === 'en' || v === 'he' ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function initialLang(): Lang {
+  const nav = typeof navigator === 'undefined' ? undefined : navigator;
+  return storedLang() ?? detectLang(nav?.languages.length ? nav.languages : [nav?.language ?? '']);
+}
+
+let current: Lang = initialLang();
+const listeners = new Set<() => void>();
+
+/** Keep `<html lang dir>` in step with the language (no-op outside a browser). */
+function applyToDocument(lang: Lang): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'he' ? 'rtl' : 'ltr';
+  document.title = dictionaries[lang]['app.title'] ?? 'Trail Transit';
+}
+applyToDocument(current);
+
+export function getLang(): Lang {
+  return current;
+}
+
+/** Switch the language by hand; the choice is remembered. */
+export function setLang(lang: Lang): void {
+  if (lang === current) return;
+  current = lang;
+  try {
+    localStorage.setItem(STORAGE_KEY, lang);
+  } catch {
+    // storage unavailable (private mode): the choice lasts until the page closes
+  }
+  applyToDocument(lang);
+  for (const l of listeners) l();
+}
+
+function subscribe(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+/** The current language; the component re-renders when it changes. */
+export function useLang(): Lang {
+  return useSyncExternalStore(subscribe, getLang, getLang);
+}
+
+/** The BCP 47 locale for Intl (numbers, weekdays). */
+export function locale(lang: Lang = current): string {
+  return lang;
+}
+
+export const isRtl = (lang: Lang = current): boolean => lang === 'he';
+
+/** An arrow that points along the reading direction: "→" in English, "←" in Hebrew. */
+export function arrow(): string {
+  return current === 'he' ? '←' : '→';
+}
+
+/** A number in the current locale, with at most `digits` decimals (always that many when `fixed`). */
+export function num(n: number, digits = 0, fixed = false): string {
+  return new Intl.NumberFormat(locale(), {
+    minimumFractionDigits: fixed ? digits : 0,
+    maximumFractionDigits: digits,
+  }).format(n);
+}
+
+/** The Intl plural category of `n` in `lang` ("one", "two", "other", ...). */
+export function pluralCategory(n: number, lang: Lang = current): Intl.LDMLPluralRule {
+  return new Intl.PluralRules(locale(lang)).select(n);
+}
+
+function fill(text: string, vars: Record<string, string | number>): string {
+  return text.replace(/\{(\w+)\}/g, (m, name: string) => String(vars[name] ?? m));
+}
+
 /** Translate `key`, replacing `{name}` placeholders from `vars`. */
 export function t(key: MessageKey, vars: Record<string, string | number> = {}): string {
-  return en[key].replace(/\{(\w+)\}/g, (m, name: string) => String(vars[name] ?? m));
+  return fill(dictionaries[current][key] ?? en[key], vars);
 }
+
+/** The base of every `<base>.other` key: the keys with plural forms. */
+export type PluralKey = {
+  [K in MessageKey]: K extends `${infer B}.other` ? B : never;
+}[MessageKey];
+
+/**
+ * Translate a plural: `<base>.<category>` for `n` in the current language ("one", "two" in
+ * Hebrew...), falling back to `<base>.other`. `{n}` is filled in with `n` unless given.
+ */
+export function tp(base: PluralKey, n: number, vars: Record<string, string | number> = {}): string {
+  const dict = dictionaries[current];
+  const text =
+    dict[`${base}.${pluralCategory(n)}`] ??
+    dict[`${base}.other`] ??
+    en[`${base}.other` as MessageKey];
+  return fill(text, { n: num(n), ...vars });
+}
+
+/** For tests: every key of the English dictionary, and the Hebrew dictionary. */
+export const dictionariesForTest = { en, he };

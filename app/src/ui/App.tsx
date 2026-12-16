@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Manifest } from '@trail-transit/shared';
 import { fetchManifest } from '../loader/engine.ts';
-import { t } from '../i18n.ts';
+import { setLang, t, useLang } from '../i18n.ts';
 import type {
   ErrorKind,
   LoadProgress,
@@ -11,7 +11,9 @@ import type {
   SearchResult,
   WorkerErrorInfo,
 } from '../protocol.ts';
+import { whenControlled } from '../pwa.ts';
 import { createDataClient, isCancelled, WorkerError, type DataClient } from '../worker/client.ts';
+import { About } from './About.tsx';
 import { Detail } from './Detail.tsx';
 import { Footer } from './Footer.tsx';
 import { clock, parseClock } from './format.ts';
@@ -19,6 +21,7 @@ import { LoadStatus, type LoadState } from './LoadStatus.tsx';
 import { Results } from './Results.tsx';
 import { DEFAULT_FORM, SearchForm, type FormValues, type Origin } from './SearchForm.tsx';
 import { Summary } from './Summary.tsx';
+import { useOnline } from './useOnline.ts';
 
 /** `data/manifest.json` next to the page (dev: served from the data folder, see vite.config.ts). */
 const MANIFEST_URL = new URL('data/manifest.json', document.baseURI).href;
@@ -86,6 +89,9 @@ function clearHash(): void {
 }
 
 export function App() {
+  const lang = useLang();
+  const online = useOnline();
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [mstate, setMstate] = useState<ManifestState>({ status: 'loading' });
   const [client, setClient] = useState<DataClient>();
@@ -143,7 +149,9 @@ export function App() {
     let cancelled = false;
     let created: DataClient | undefined;
     setMstate({ status: 'loading' });
-    fetchManifest(MANIFEST_URL)
+    // First visit: let the service worker take control first, so the data gets cached.
+    whenControlled()
+      .then(() => fetchManifest(MANIFEST_URL))
       .then((manifest) => {
         if (cancelled) return;
         created = createDataClient(MANIFEST_URL, manifest);
@@ -241,7 +249,38 @@ export function App() {
   return (
     <div className="app">
       <header className="header">
-        <h1>{t('app.title')}</h1>
+        <div className="header-top">
+          <h1>{t('app.title')}</h1>
+          <div className="header-actions">
+            {!online && (
+              <span className="badge offline" role="status" title={t('offline.title')}>
+                {t('offline.badge')}
+              </span>
+            )}
+            <button
+              type="button"
+              className="small"
+              name="lang"
+              lang={lang === 'he' ? 'en' : 'he'}
+              aria-label={t('lang.switchLabel')}
+              onClick={() => {
+                setLang(lang === 'he' ? 'en' : 'he');
+              }}
+            >
+              {t('lang.switchTo')}
+            </button>
+            <button
+              type="button"
+              className="small"
+              name="about"
+              onClick={() => {
+                setAboutOpen(true);
+              }}
+            >
+              {t('about.open')}
+            </button>
+          </div>
+        </div>
         <p>{t('app.tagline')}</p>
       </header>
       <main className="main">
@@ -278,6 +317,7 @@ export function App() {
             manifest={mstate}
             load={load}
             date={date}
+            online={online}
             onRetry={() => {
               setAttempt((n) => n + 1);
             }}
@@ -303,7 +343,19 @@ export function App() {
           )}
         </div>
       </main>
-      <Footer manifest={manifest} />
+      <Footer
+        manifest={manifest}
+        onAbout={() => {
+          setAboutOpen(true);
+        }}
+      />
+      <About
+        open={aboutOpen}
+        manifest={manifest}
+        onClose={() => {
+          setAboutOpen(false);
+        }}
+      />
     </div>
   );
 }
