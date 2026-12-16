@@ -15,12 +15,18 @@ export type FormValues = {
   homeBy: number | null;
 };
 
+/**
+ * The default "home by", minutes after midnight: one of HOME_BY_OPTIONS, or null for any time
+ * (the last ride of the day).
+ */
+export const DEFAULT_HOME_BY: number | null = null;
+
 export const DEFAULT_FORM: FormValues = {
   departure: '08:00',
   transportMinutes: 120,
   hikeMin: 180,
   hikeMax: 360,
-  homeBy: null,
+  homeBy: DEFAULT_HOME_BY,
 };
 
 export type Origin = {

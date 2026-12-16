@@ -12,7 +12,7 @@ import type {
 } from '../protocol.ts';
 import { createDataClient, isCancelled, WorkerError, type DataClient } from '../worker/client.ts';
 import { Footer } from './Footer.tsx';
-import { parseClock } from './format.ts';
+import { clock, parseClock } from './format.ts';
 import { LoadStatus, type LoadState } from './LoadStatus.tsx';
 import { Results } from './Results.tsx';
 import { DEFAULT_FORM, SearchForm, type FormValues, type Origin } from './SearchForm.tsx';
@@ -21,11 +21,22 @@ import { Summary } from './Summary.tsx';
 /** `data/manifest.json` next to the page (dev: served from the data folder, see vite.config.ts). */
 const MANIFEST_URL = new URL('data/manifest.json', document.baseURI).href;
 
+/** The device's date, "YYYY-MM-DD" (the app assumes it runs on Israel time). */
+function today(): string {
+  const d = new Date();
+  return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Minutes after midnight now, on the device's clock. */
+function nowMinutes(): number {
+  const d = new Date();
+  return d.getHours() * 60 + d.getMinutes();
+}
+
 /** Today if the build covers it, else the first available day. */
 function defaultDate(manifest: Manifest): string {
-  const d = new Date();
-  const today = `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  return manifest.days.find((x) => x.date >= today)?.date ?? manifest.days[0]?.date ?? '';
+  const t0 = today();
+  return manifest.days.find((x) => x.date >= t0)?.date ?? manifest.days[0]?.date ?? '';
 }
 
 function toError(e: unknown): WorkerErrorInfo {
@@ -54,8 +65,9 @@ export function App() {
   const [form, setForm] = useState<FormValues>(DEFAULT_FORM);
   const [origin, setOrigin] = useState<Origin>();
   const [search, setSearch] = useState<SearchState>({ status: 'idle' });
-  // Only the newest search's answer is shown.
+  // Only the newest search's answer is shown, and only for the date chosen now.
   const searchSeq = useRef(0);
+  const shownDate = useRef('');
 
   // 1. The manifest, on the main thread; then start the worker.
   useEffect(() => {
@@ -86,6 +98,9 @@ export function App() {
     let cancelled = false;
     const progress = new Map<string, LoadProgress>();
     setLoad({ status: 'loading', progress: [] });
+    // A search still running for the previous date is no longer wanted.
+    searchSeq.current++;
+    shownDate.current = date;
     setSearch({ status: 'idle' });
     client
       .load(date, (p) => {
@@ -105,6 +120,9 @@ export function App() {
   }, [client, date, attempt]);
 
   const departure = parseClock(form.departure);
+  // Today, a departure already past is searched from now.
+  const now = date === today() ? nowMinutes() : undefined;
+  const departurePast = departure !== undefined && now !== undefined && departure < now;
   const canSearch =
     client !== undefined &&
     load.status === 'loaded' &&
@@ -113,10 +131,11 @@ export function App() {
 
   const runSearch = () => {
     if (!client || !origin || departure === undefined) return;
+    const nowAtSearch = date === today() ? nowMinutes() : -1;
     const params: SearchParams = {
       date,
       origin: { lat: origin.lat, lon: origin.lon },
-      earliestDeparture: departure,
+      earliestDeparture: Math.max(departure, nowAtSearch),
       maxTransportMinutes: form.transportMinutes,
       hikeMinutes: { min: form.hikeMin, max: form.hikeMax },
       ...(form.homeBy === null ? {} : { homeBy: form.homeBy }),
@@ -126,7 +145,7 @@ export function App() {
     client
       .search(params)
       .then((result) => {
-        if (seq !== searchSeq.current) return;
+        if (seq !== searchSeq.current || result.date !== shownDate.current) return;
         setSearch({ status: 'done', result });
         if (import.meta.env.DEV)
           Object.assign(window, { __trailTransitSearch: { params, result } });
@@ -175,7 +194,14 @@ export function App() {
             {t('error.search', { message: search.error.message })}
           </p>
         )}
-        {search.status === 'done' && <Results result={search.result} />}
+        {departurePast && (
+          <p className="box hint" role="status" data-testid="departure-past">
+            {t('form.departurePast', { time: form.departure, now: clock(now) })}
+          </p>
+        )}
+        {search.status === 'done' && search.result.date === date && (
+          <Results result={search.result} />
+        )}
         {load.status === 'loaded' && (
           <details>
             <summary>{t('summary.title')}</summary>

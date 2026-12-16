@@ -17,6 +17,9 @@ function lines(legs: SearchLeg[]): string {
   return names.length > 0 ? names.join(' → ') : t('results.walkOnly');
 }
 
+/** Below this the margin reads as "to spare"; above it, as time "until the last ride". */
+const SPARE_SHOWN_MINUTES = 180;
+
 function Hit({ hit: h, rank }: { hit: SearchHit; rank: number }) {
   const { name, generated } = displayName(h);
   return (
@@ -32,8 +35,13 @@ function Hit({ hit: h, rank }: { hit: SearchHit; rank: number }) {
       </div>
       <div className="hit-times">
         {t('results.leave', { time: clock(h.leaveHome) })} ·{' '}
-        {t('results.home', { time: clock(h.homeArrival) })} ·{' '}
-        {t('results.margin', { d: duration(h.margin) })}
+        {t('results.lastRide', { time: clock(h.lastRideHome) })} ·{' '}
+        {t(h.margin < SPARE_SHOWN_MINUTES ? 'results.margin' : 'results.untilLastRide', {
+          d: duration(h.margin),
+        })}
+      </div>
+      <div className="hit-times">
+        {t('results.homeAfterHike', { time: clock(h.homeIfLeaveAfterHike) })}
       </div>
       <div className="hit-lines">
         <bdi>{t('results.lines', { out: lines(h.legsOut), back: lines(h.legsBack) })}</bdi>

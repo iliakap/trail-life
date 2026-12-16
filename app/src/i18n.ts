@@ -51,6 +51,7 @@ const en = {
   'form.search': 'Find hikes',
   'form.searching': 'Searching…',
   'form.needOrigin': 'Choose a starting point first.',
+  'form.departurePast': '{time} has already passed today: searching from now ({now}).',
   'results.title': '{n} hikes',
   'results.meta': 'Searched in {ms} ms; {pieces} trails fit, best section of each shown.',
   'results.empty':
@@ -60,7 +61,9 @@ const en = {
   'results.climb': '+{m} m',
   'results.hike': '{d} hike',
   'results.leave': 'Leave {time}',
-  'results.home': 'home {time}',
+  'results.lastRide': 'last ride home {time}',
+  'results.untilLastRide': '{d} until the last ride',
+  'results.homeAfterHike': 'Home ≈ {time} if you leave right after the hike',
   'results.margin': '{d} to spare',
   'results.lines': 'Lines: {out} · back {back}',
   'results.walkOnly': 'walk',
