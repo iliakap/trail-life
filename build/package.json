@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "trails": "node src/trails/cli.ts"
   },
   "dependencies": {
-    "@trail-transit/shared": "workspace:*"
+    "@trail-transit/shared": "workspace:*",
+    "osm-pbf-parser-node": "^1.1.4"
   }
 }
