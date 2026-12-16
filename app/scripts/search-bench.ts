@@ -4,7 +4,6 @@
 //   (defaults: the manifest's second day; Azrieli, Tel Aviv; home by 23:00, as the app). Data: TRAIL_DATA_DIR or dist/data.
 import {
   backward,
-  bestAccessStops,
   chooseJourneys,
   dayEnd,
   formatTime,
@@ -13,7 +12,7 @@ import {
   searchHikes,
   searchRuns,
   stopsNear,
-  timeSections,
+  scanSections,
   UNREACHED_BACKWARD,
   UNREACHED_FORWARD,
   type SearchParams,
@@ -131,15 +130,18 @@ if (process.argv.includes('--oracle')) {
       const c = chooseJourneys(ix, r, prep.accessStops, originWalk, limit, 'tightened');
       for (const s of prep.accessStops) if (c.time[s]! > bT[s]!) bT[s] = c.time[s]!;
     }
-    const best = bestAccessStops(prep, fT, bT);
-    const { hike, margin } = timeSections(prep, best, fT, bT);
-    let n = 0;
+    // Counts only: the scores (home times) don't matter here.
+    const scan = scanSections(
+      prep,
+      { time: fT, home: fT },
+      { time: bT, home: bT },
+      params.hikeMinutes.min,
+      params.hikeMinutes.max,
+    );
+    const n = scan.feasible;
     const pieces = new Set<number>();
-    hike.forEach((h, i) => {
-      if (h >= params.hikeMinutes.min && h <= params.hikeMinutes.max && margin[i]! >= 0) {
-        n++;
-        pieces.add(prep.secPiece[i]!);
-      }
+    scan.fromIdx.forEach((f, i) => {
+      if (f >= 0) pieces.add(prep.secPiece[i]!);
     });
     console.log(
       `${label.padEnd(40)}: ${String(n).padStart(5)} feasible sections on ${String(pieces.size).padStart(3)} pieces ` +

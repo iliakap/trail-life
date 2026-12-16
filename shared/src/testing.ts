@@ -28,7 +28,12 @@ import {
 } from './manifest.ts';
 import { encodeMeta, META_VERSION, type Meta } from './meta.ts';
 import { compareStopIds, stopNumberingId } from './numbering.ts';
-import { DEFAULT_MAX_RIDES, DEFAULT_TRANSFER_MINUTES } from './raptor.ts';
+import {
+  DEFAULT_MAX_RIDES,
+  DEFAULT_TRANSFER_MINUTES,
+  UNREACHED_BACKWARD,
+  UNREACHED_FORWARD,
+} from './raptor.ts';
 import {
   LAST_BUS_WARNING_MINUTES,
   type SearchHit,
@@ -43,6 +48,7 @@ import {
   encodeTrails,
   fallbackTrailName,
   MAX_ACCESS_WALK_M,
+  naismithMinutes,
   type AccessPoint,
   type Section,
   type TrailPiece,
@@ -417,6 +423,49 @@ export async function sampleDataset(): Promise<SampleDataset> {
 }
 
 const EPS = 1e-6;
+
+/** The stop pair sectionPairReference picks. */
+export type SectionPair = {
+  fromStop: number;
+  toStop: number;
+  hike: number;
+  margin: number;
+  score: number;
+};
+
+/**
+ * Reference for search.ts scanSections, written plainly over the Trails objects: every start
+ * stop × end stop pair of the section, keeping hike within [hikeMin, hikeMax] and margin ≥ 0;
+ * the best score, then the larger margin, then the first pair (nearest stops first). Null
+ * when no pair fits.
+ */
+export function sectionPairReference(
+  trails: Trails,
+  section: Section,
+  out: { time: ArrayLike<number>; home: ArrayLike<number> },
+  back: { time: ArrayLike<number>; home: ArrayLike<number> },
+  hikeMin: number,
+  hikeMax: number,
+): SectionPair | null {
+  let best: SectionPair | null = null;
+  for (const a of trails.accessPoints[section.from]?.stops ?? []) {
+    const e = out.time[a.stop];
+    if (e === undefined || e === UNREACHED_FORWARD) continue;
+    for (const b of trails.accessPoints[section.to]?.stops ?? []) {
+      const l = back.time[b.stop];
+      if (l === undefined || l === UNREACHED_BACKWARD) continue;
+      const hike = naismithMinutes(section.trailM + a.walkM + b.walkM, section.climbM);
+      const margin = l - e - hike;
+      if (hike < hikeMin || hike > hikeMax || margin < 0) continue;
+      const travelOut = e - (out.home[a.stop] ?? NaN);
+      const travelBack = (back.home[b.stop] ?? NaN) - l;
+      const score = hike / (hike + travelOut + travelBack); // as scanSections, same order
+      if (!best || score > best.score || (score === best.score && margin > best.margin))
+        best = { fromStop: a.stop, toStop: b.stop, hike, margin, score };
+    }
+  }
+  return best;
+}
 
 /**
  * Problems with a search result's itinerary (empty when fine): the legs hang together

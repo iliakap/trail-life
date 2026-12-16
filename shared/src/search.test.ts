@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { backward, forward, journey } from './raptor.ts';
+import { backward, forward, journey, UNREACHED_BACKWARD, UNREACHED_FORWARD } from './raptor.ts';
 import {
-  bestAccessStops,
   arrivalViaSameStops,
   chooseJourneys,
   journeyOptions,
@@ -11,13 +10,19 @@ import {
   searchRuns,
   tightenBack,
   tightenOut,
-  timeSections,
+  scanSections,
   type SearchContext,
   type SearchParams,
 } from './search.ts';
-import { itineraryProblems, sampleDataset, tinyNetwork } from './testing.ts';
+import { itineraryProblems, sampleDataset, sectionPairReference, tinyNetwork } from './testing.ts';
 import { buildIndex, stopsNear } from './timetable-index.ts';
-import { pieceLapPoint, pieceLengthM, sectionTiming, type TrailPiece } from './trails.ts';
+import {
+  pieceLapPoint,
+  pieceLengthM,
+  sectionTiming,
+  type TrailPiece,
+  type Trails,
+} from './trails.ts';
 
 const AZRIELI = { lat: 32.0745, lon: 34.7918 };
 
@@ -92,7 +97,7 @@ describe('searchHikes on the sample dataset', () => {
     expect(r).toMatchObject({ originStops: 0, hits: [] });
   });
 
-  it('agrees with sectionTiming() on every section', async () => {
+  it('scans every stop pair, as the reference does, on every section', async () => {
     const ctx = await sampleContext();
     const { index: ix, trails: prep } = ctx;
     const near = stopsNear(ix, AZRIELI.lat, AZRIELI.lon, 1000);
@@ -108,24 +113,82 @@ describe('searchHikes on the sample dataset', () => {
     );
     const f = chooseJourneys(ix, out, prep.accessStops, walk, 600, 'tightened');
     const b = chooseJourneys(ix, back, prep.accessStops, walk, 600, 'tightened');
-    const best = bestAccessStops(prep, f.time, b.time);
-    const { hike, margin } = timeSections(prep, best, f.time, b.time);
-    let timed = 0;
-    prep.trails.sections.forEach((s, i) => {
-      const ref = sectionTiming(prep.trails, s, f.time, b.time);
-      if (!ref) {
-        expect(hike[i]).toBeNaN();
-        return;
-      }
-      timed++;
-      expect(hike[i]).toBe(ref.hikeMinutes);
-      expect(margin[i]).toBe(ref.margin);
-      expect(prep.apStop[best.startIdx[s.from] ?? -1]).toBe(ref.fromStop);
-      expect(prep.apStop[best.endIdx[s.to] ?? -1]).toBe(ref.toStop);
-      expect(best.start[s.from]).toBe(ref.trailStart);
-      expect(best.end[s.to]).toBe(ref.trailEnd);
+    for (const [lo, hi] of [
+      [0, 10_000],
+      [60, 240],
+    ] as const) {
+      const scan = scanSections(prep, f, b, lo, hi);
+      let timed = 0;
+      prep.trails.sections.forEach((s, i) => {
+        const ref = sectionPairReference(prep.trails, s, f, b, lo, hi);
+        if (!ref) {
+          expect(scan.fromIdx[i]).toBe(-1);
+          return;
+        }
+        timed++;
+        expect({
+          fromStop: prep.apStop[scan.fromIdx[i] ?? -1],
+          toStop: prep.apStop[scan.toIdx[i] ?? -1],
+          hike: scan.hike[i],
+          margin: scan.margin[i],
+          score: scan.score[i],
+        }).toEqual(ref);
+      });
+      expect(timed).toBe(scan.feasible);
+      expect(timed).toBeGreaterThan(0);
+    }
+  });
+
+  it('finds the stop pair that keeps the hike in range (not each end alone)', () => {
+    // Access point 0: stops 0 (200 m) and 1 (1000 m); access point 1: stops 2 (400 m), 3 (2 km).
+    const trails: Trails = {
+      numbering: '0123456789abcdef',
+      stopCount: 4,
+      pieces: [],
+      accessPoints: [
+        {
+          piece: 0,
+          point: 0,
+          stops: [
+            { stop: 0, walkM: 200 },
+            { stop: 1, walkM: 1000 },
+          ],
+        },
+        {
+          piece: 0,
+          point: 10,
+          stops: [
+            { stop: 2, walkM: 400 },
+            { stop: 3, walkM: 2000 },
+          ],
+        },
+      ],
+      sections: [{ from: 0, to: 1, trailM: 8000, climbM: 300 }],
+    };
+    const section = trails.sections[0] ?? { from: 0, to: 1, trailM: 0, climbM: 0 };
+    const prep = prepareTrails(trails);
+    const U = UNREACHED_FORWARD;
+    const B = UNREACHED_BACKWARD;
+    // Each end alone (sectionTiming) picks stops 1 and 3: the most time on the trail, but
+    // 8 + 1 + 2 km and 300 m up is a 195-minute hike. With at most 180 minutes, only shorter
+    // walks fit: stops 0 and 2 (8.6 km, 159 min), 0 and 3 (10.2 km, 183: too long), 1 and 2
+    // (9.4 km, 171). Same travel times everywhere, so the longer hike scores better: 1 and 2.
+    const out = { time: [600, 570, U, U], home: [540, 510, 0, 0] };
+    const back = { time: [B, B, 1020, 1080], home: [0, 0, 1080, 1140] };
+    expect(sectionTiming(trails, section, out.time, back.time)).toMatchObject({
+      fromStop: 1,
+      toStop: 3,
+      hikeMinutes: 195,
     });
-    expect(timed).toBeGreaterThan(0);
+    const scan = scanSections(prep, out, back, 120, 180);
+    expect([scan.fromIdx[0], scan.toIdx[0], scan.hike[0]]).toEqual([1, 2, 171]);
+    expect(scan.margin[0]).toBe(1020 - 570 - 171);
+    expect(sectionPairReference(trails, section, out, back, 120, 180)).toMatchObject({
+      fromStop: 1,
+      toStop: 2,
+    });
+    // Nothing fits under two hours.
+    expect(scanSections(prep, out, back, 0, 120).fromIdx[0]).toBe(-1);
   });
 });
 

@@ -1,24 +1,22 @@
 // The search on real built data (dist/data, or TRAIL_DATA_DIR): itineraries hang together,
-// the fast section scan agrees with sectionTiming(), and the app's engine (the worker's code
+// the section scan agrees with a plain stop-pair reference, and the app's engine (the worker's code
 // path, fed the files over a fake fetch) returns exactly what the pure search returns in Node.
 // Skips when there's no built data, so a fresh clone's `pnpm check` passes.
 import {
   backward,
-  bestAccessStops,
   chooseJourneys,
   dayEnd,
   forward,
   searchHikes,
-  sectionTiming,
   stopsNear,
-  timeSections,
+  scanSections,
   weekdayOf,
   type Manifest,
   type SearchContext,
   type SearchParams,
   type SearchResult,
 } from '@trail-transit/shared';
-import { itineraryProblems } from '@trail-transit/shared/testing';
+import { itineraryProblems, sectionPairReference } from '@trail-transit/shared/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dataDir, loadSearchContext, readDataFile, readManifest } from '../scripts/node-data.ts';
 import { DataEngine } from './loader/engine.ts';
@@ -89,7 +87,7 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
     for (const h of r2.hits) expect(itineraryProblems(h, early, 18 * 60), h.name).toEqual([]);
   });
 
-  it('the fast section scan agrees with sectionTiming() on every section', () => {
+  it('the section scan agrees with the stop-pair reference on every section', () => {
     const { index: ix, trails: prep } = context(weekday);
     const near = stopsNear(ix, AZRIELI.lat, AZRIELI.lon, 1000);
     const walk = new Int32Array(ix.tt.stopCount);
@@ -104,26 +102,27 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
     );
     const f = chooseJourneys(ix, out, prep.accessStops, walk, 120, 'tightened');
     const b = chooseJourneys(ix, back, prep.accessStops, walk, 120, 'tightened');
-    const best = bestAccessStops(prep, f.time, b.time);
-    const { hike, margin } = timeSections(prep, best, f.time, b.time);
+    const scan = scanSections(prep, f, b, 180, 360);
     let timed = 0;
     let mismatches = 0;
     prep.trails.sections.forEach((s, i) => {
-      const ref = sectionTiming(prep.trails, s, f.time, b.time);
+      const ref = sectionPairReference(prep.trails, s, f, b, 180, 360);
       if (!ref) {
-        if (!Number.isNaN(hike[i])) mismatches++;
+        if (scan.fromIdx[i] !== -1) mismatches++;
         return;
       }
       timed++;
       if (
-        hike[i] !== ref.hikeMinutes ||
-        margin[i] !== ref.margin ||
-        prep.apStop[best.startIdx[s.from] ?? -1] !== ref.fromStop ||
-        prep.apStop[best.endIdx[s.to] ?? -1] !== ref.toStop
+        scan.hike[i] !== ref.hike ||
+        scan.margin[i] !== ref.margin ||
+        scan.score[i] !== ref.score ||
+        prep.apStop[scan.fromIdx[i] ?? -1] !== ref.fromStop ||
+        prep.apStop[scan.toIdx[i] ?? -1] !== ref.toStop
       )
         mismatches++;
     });
     expect(timed).toBeGreaterThan(1000);
+    expect(timed).toBe(scan.feasible);
     expect(mismatches).toBe(0);
   });
 

@@ -25,12 +25,12 @@
 //    Measured from Azrieli, Thursday 2026-12-17, 08:00, ≤ 2 h, hiking 3–6 h (pieces with a
 //    feasible section): best label only 28, any ride count 36, tightened 39, plus the extra
 //    deadlines 53; an oracle with departures and deadlines every 10 minutes 55; no limit 85.
-// 4. Per access point, the best start stop (earliest arrival + walk) and the best end stop
-//    (latest departure − walk), once (bestAccessStops); then each section is a few additions
-//    (timeSections). Agrees exactly with trails.ts sectionTiming() given the same per-stop
-//    times.
-// 5. Keep sections within the hiking-time range with margin ≥ 0; one per trail piece, the best
-//    by score = hike / (hike + travel out + travel back); the top `limit`, ranked.
+// 4–5. Per section, every start stop × end stop pair of its two access points (scanSections):
+//    keep the pairs with the hike (walks included) in the hiking-time range and margin ≥ 0,
+//    and the best by score = hike / (hike + travel out + travel back), then the larger margin.
+//    (Choosing each end alone, as sectionTiming() does, can pick a stop whose walk pushes the
+//    hike out of range where another fits: Azrieli, Thursday, home by 23:00, 50 pieces vs 64.)
+//    Then one section per trail piece, the best by score; the top `limit`, ranked.
 // 6. Rebuild and tighten the journeys of those results only, and resolve names from meta.
 import { DEFAULT_MAX_RIDES, DEFAULT_TRANSFER_MINUTES } from './raptor.ts';
 import {
@@ -369,79 +369,128 @@ export function prepareTrails(trails: Trails): PreparedTrails {
 // ---------------------------------------------------------------------------------------------
 // Section scan
 
-/** Per access point: the chosen start and end stop (index into apStop, -1 if none). */
-export type AccessBest = {
-  startIdx: Int32Array;
-  /** earliest[stop] + walk minutes: when the trail is reached. */
-  start: Float64Array;
-  endIdx: Int32Array;
-  /** latest[stop] − walk minutes: when the trail must be left. */
-  end: Float64Array;
+/** Per-stop times of one direction: time at the stop and home time (unreached: UNREACHED_*). */
+export type StopTimes = { time: ArrayLike<number>; home: ArrayLike<number> };
+
+/** Per section, the stop pair chosen by scanSections (−1 / NaN where none fits). */
+export type SectionScan = {
+  /** Start and end stop, as indices into PreparedTrails.apStop. */
+  fromIdx: Int32Array;
+  toIdx: Int32Array;
+  /** naismithMinutes(trailM + walk from the start stop + walk to the end stop, climbM). */
+  hike: Float64Array;
+  /** out.time is the arrival at the start stop, back.time the departure from the end stop:
+   * back.time[to] − out.time[from] − hike. */
+  margin: Float64Array;
+  /** hike / (hike + travel out + travel back). */
+  score: Float64Array;
+  /** Sections with a pair that fits. */
+  feasible: number;
 };
 
 /**
- * Best start and end stop of every access point, by the rule of sectionTiming(): earliest
- * trail start / latest trail end, ties to the shorter walk (stops are stored nearest first).
+ * For every section, the best start stop × end stop pair (each access point has up to ~10
+ * stops): of the pairs with the hike within [hikeMin, hikeMax] (walks count as hiking, Q11)
+ * and margin ≥ 0, the best score, then the larger margin, then the first (stops are stored
+ * nearest first). Per-stop times are each stop's own (after the transport limit and the
+ * journey choice). Not sectionTiming()'s rule, which picks each end alone for the margin and
+ * so can pick a stop whose walk pushes the hike out of range when another stop fits.
  */
-export function bestAccessStops(
+export function scanSections(
   prep: PreparedTrails,
-  earliest: ArrayLike<number>,
-  latest: ArrayLike<number>,
-): AccessBest {
-  const A = prep.apStart.length - 1;
-  const startIdx = new Int32Array(A).fill(-1);
-  const endIdx = new Int32Array(A).fill(-1);
-  const start = new Float64Array(A).fill(Infinity);
-  const end = new Float64Array(A).fill(-Infinity);
-  const { apStart, apStop, apWalkMin } = prep;
+  out: StopTimes,
+  back: StopTimes,
+  hikeMin: number,
+  hikeMax: number,
+): SectionScan {
+  const { apStart, apStop, apWalkM, secFrom, secTo, secTrailM, secClimbM } = prep;
+  const N = secFrom.length;
+  const A = apStart.length - 1;
+  const K = apStop.length;
+  // The usable stops of each access point, compacted, with their times.
+  const fromList = new Int32Array(K);
+  const fromStart = new Uint32Array(A + 1);
+  const toList = new Int32Array(K);
+  const toStart = new Uint32Array(A + 1);
+  const outT = new Float64Array(K);
+  const outTravel = new Float64Array(K);
+  const backT = new Float64Array(K);
+  const backTravel = new Float64Array(K);
+  let nf = 0;
+  let nt = 0;
   for (let a = 0; a < A; a++) {
-    for (let i = apStart[a]!; i < apStart[a + 1]!; i++) {
-      const s = apStop[i]!;
-      const e = earliest[s]!;
+    fromStart[a] = nf;
+    toStart[a] = nt;
+    for (let k = apStart[a]!; k < apStart[a + 1]!; k++) {
+      const s = apStop[k]!;
+      const e = out.time[s]!;
       if (e !== UNREACHED_FORWARD) {
-        const t = e + apWalkMin[i]!;
-        if (t < start[a]!) {
-          start[a] = t;
-          startIdx[a] = i;
-        }
+        fromList[nf++] = k;
+        outT[k] = e;
+        outTravel[k] = e - out.home[s]!;
       }
-      const l = latest[s]!;
+      const l = back.time[s]!;
       if (l !== UNREACHED_BACKWARD) {
-        const t = l - apWalkMin[i]!;
-        if (t > end[a]!) {
-          end[a] = t;
-          endIdx[a] = i;
-        }
+        toList[nt++] = k;
+        backT[k] = l;
+        backTravel[k] = back.home[s]! - l;
       }
     }
   }
-  return { startIdx, start, endIdx, end };
-}
+  fromStart[A] = nf;
+  toStart[A] = nt;
 
-/**
- * Hiking time and margin of every section (NaN where either end has no usable stop), as in
- * sectionTiming(): hike = naismithMinutes(trailM + walkFromM + walkToM, climbM),
- * margin = latest[toStop] − earliest[fromStop] − hike.
- */
-export function timeSections(
-  prep: PreparedTrails,
-  best: AccessBest,
-  earliest: ArrayLike<number>,
-  latest: ArrayLike<number>,
-): { hike: Float64Array; margin: Float64Array } {
-  const N = prep.secFrom.length;
+  const fromIdx = new Int32Array(N).fill(-1);
+  const toIdx = new Int32Array(N).fill(-1);
   const hike = new Float64Array(N).fill(NaN);
   const margin = new Float64Array(N).fill(NaN);
-  const { apStop, apWalkM, secFrom, secTo, secTrailM, secClimbM } = prep;
+  const score = new Float64Array(N).fill(NaN);
+  let feasible = 0;
   for (let i = 0; i < N; i++) {
-    const fi = best.startIdx[secFrom[i]!]!;
-    const ti = best.endIdx[secTo[i]!]!;
-    if (fi < 0 || ti < 0) continue;
-    const h = naismithMinutes(secTrailM[i]! + apWalkM[fi]! + apWalkM[ti]!, secClimbM[i]!);
-    hike[i] = h;
-    margin[i] = latest[apStop[ti]!]! - earliest[apStop[fi]!]! - h;
+    const a = secFrom[i]!;
+    const b = secTo[i]!;
+    const f0 = fromStart[a]!;
+    const f1 = fromStart[a + 1]!;
+    const t0 = toStart[b]!;
+    const t1 = toStart[b + 1]!;
+    if (f0 === f1 || t0 === t1) continue;
+    const trailM = secTrailM[i]!;
+    const climbM = secClimbM[i]!;
+    let bestScore = -Infinity;
+    let bestMargin = -Infinity;
+    let bestHike = NaN;
+    let bf = -1;
+    let bt = -1;
+    for (let x = f0; x < f1; x++) {
+      const kf = fromList[x]!;
+      const wf = apWalkM[kf]!;
+      const e = outT[kf]!;
+      const tout = outTravel[kf]!;
+      for (let y = t0; y < t1; y++) {
+        const kt = toList[y]!;
+        const h = naismithMinutes(trailM + wf + apWalkM[kt]!, climbM);
+        if (h < hikeMin || h > hikeMax) continue;
+        const m = backT[kt]! - e - h;
+        if (m < 0) continue;
+        const sc = h / (h + tout + backTravel[kt]!);
+        if (sc > bestScore || (sc === bestScore && m > bestMargin)) {
+          bestScore = sc;
+          bestMargin = m;
+          bestHike = h;
+          bf = kf;
+          bt = kt;
+        }
+      }
+    }
+    if (bf < 0) continue;
+    feasible++;
+    fromIdx[i] = bf;
+    toIdx[i] = bt;
+    hike[i] = bestHike;
+    margin[i] = bestMargin;
+    score[i] = bestScore;
   }
-  return { hike, margin };
+  return { fromIdx, toIdx, hike, margin, score, feasible };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -852,25 +901,15 @@ export function searchHikes(
 
   // 4–5. Sections: hiking range, margin, then the best per piece.
   t = now();
-  const best = bestAccessStops(prep, fwd.time, bwd.time);
-  const { hike, margin } = timeSections(prep, best, fwd.time, bwd.time);
-  const { apStop, secFrom, secTo, secPiece } = prep;
+  const scan = scanSections(prep, fwd, bwd, params.hikeMinutes.min, params.hikeMinutes.max);
+  const { secPiece } = prep;
   const P = trails.pieces.length;
   const pieceBest = new Int32Array(P).fill(-1);
   const pieceScore = new Float64Array(P);
-  const hikeMin = params.hikeMinutes.min;
-  const hikeMax = params.hikeMinutes.max;
-  let feasibleSections = 0;
-  for (let i = 0; i < hike.length; i++) {
-    const h = hike[i]!;
-    if (!(h >= hikeMin && h <= hikeMax)) continue; // also skips NaN
-    if (!(margin[i]! >= 0)) continue;
-    feasibleSections++;
-    const fromStop = apStop[best.startIdx[secFrom[i]!]!]!;
-    const toStop = apStop[best.endIdx[secTo[i]!]!]!;
-    const travelOut = fwd.time[fromStop]! - fwd.home[fromStop]!;
-    const travelBack = bwd.home[toStop]! - bwd.time[toStop]!;
-    const score = h / (h + travelOut + travelBack);
+  const feasibleSections = scan.feasible;
+  for (let i = 0; i < scan.fromIdx.length; i++) {
+    if (scan.fromIdx[i]! < 0) continue;
+    const score = scan.score[i]!;
     const p = secPiece[i]!;
     // Ties keep the lower section index (sections are scanned in order).
     if (pieceBest[p] === -1 || score > pieceScore[p]!) {
@@ -889,8 +928,8 @@ export function searchHikes(
   const isFriday = weekdayOf(params.date) === 5;
   const hits = ranked.slice(0, params.limit ?? DEFAULT_RESULT_LIMIT).map((p) => {
     const i = pieceBest[p]!;
-    const fi = best.startIdx[secFrom[i]!]!;
-    const ti = best.endIdx[secTo[i]!]!;
+    const fi = scan.fromIdx[i]!;
+    const ti = scan.toIdx[i]!;
     return buildHit({
       ctx,
       outs,
@@ -905,7 +944,7 @@ export function searchHikes(
       section: i,
       fi,
       ti,
-      hikeMinutes: hike[i]!,
+      hikeMinutes: scan.hike[i]!,
       score: pieceScore[p]!,
       isFriday,
     });
