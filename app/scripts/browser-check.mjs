@@ -270,6 +270,7 @@ if (fridayDate) {
         earliestDeparture: 480,
         maxTransportMinutes: 120,
         hikeMinutes: { min: 180, max: 360 },
+        homeBy: 23 * 60, // the form's default
       };
       const runs = [];
       for (let i = 0; i < 4; i++) {

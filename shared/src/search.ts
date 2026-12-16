@@ -6,8 +6,10 @@
 //
 // 1. Origin stops: every stop within ORIGIN_RADIUS_M of the origin, with its walk.
 // 2. Forward RAPTOR from them at the earliest departure, backward RAPTOR to them by the
-//    "home by" time (default: the last time in the day file), up to 4 rides, 2 min transfers.
-//    Backward also runs to every whole hour before that, down to 14:00 (searchRuns()).
+//    "home by" time (default: the last time in the day file; the app's form defaults to
+//    23:00), up to 4 rides, 2 min transfers.
+//    Backward also runs to the even hours before that (a fixed 2-hour grid from 24:00 at
+//    the latest), down to 14:00 (searchRuns()).
 // 3. Per stop, pick the journey that decides feasibility (chooseJourneys): over the ride
 //    counts k whose journey is within the transport limit, the fastest; then the best over the
 //    runs (mergeChoices). A journey with fewer rides at most FEWER_RIDES_SLACK_MINUTES slower is
@@ -91,21 +93,24 @@ export type TransportLimitMode = 'best' | 'anyRides' | 'tightened' | 'extraRuns'
  */
 export const EXTRA_DEPARTURE_OFFSETS: readonly number[] = [];
 /**
- * Extra backward runs ('extraRuns'): every whole hour before "home by", from at most this
- * (the latest "home by" the form offers)...
+ * Extra backward runs ('extraRuns'): deadlines on a fixed grid of every EXTRA_DEADLINE_STEP
+ * minutes after midnight (even hours) before "home by", from at most this...
  */
 export const EXTRA_DEADLINE_LATEST = 24 * 60;
 /** ...down to this (or the earliest departure + the shortest hike, if later). */
 export const EXTRA_DEADLINE_EARLIEST = 14 * 60;
+/** The grid: every 2 hours (hourly found ~3% more sections for ~2× the search time). */
+export const EXTRA_DEADLINE_STEP = 120;
 
 /**
  * The departures and deadlines RAPTOR runs from/to. The first of each is the search's own
- * (earliest departure, home by). With 'extraRuns', also every whole hour before "home by"
- * from 24:00 at the latest down to 14:00 (or the earliest departure + the shortest hike, if
+ * (earliest departure, home by): "home by" itself is always the main deadline. With
+ * 'extraRuns', also the even hours before "home by" (a fixed 2-hour grid: 24:00 at the
+ * latest, then 22:00, 20:00, … down to 14:00, or the earliest departure + the shortest hike if
  * later): an earlier deadline finds journeys home within the transport limit where the last
- * one of the day is slow (night services, long waits). Every whole hour, so that the runs of
- * an earlier "home by" on the hour are a subset of those of a later one: asking to be home
- * earlier never finds more hikes. Each run costs about 25 ms in Node (Azrieli).
+ * one of the day is slow (night services, long waits). The grid is fixed, so an earlier "home
+ * by" runs a subset of a later one's extra deadlines (exactly a subset when it's an even hour;
+ * an odd hour adds its own main run). Each run costs about 25 ms in Node (Azrieli).
  */
 export function searchRuns(
   params: SearchParams,
@@ -117,7 +122,8 @@ export function searchRuns(
   const deadlines = [homeBy];
   const lowest = Math.max(EXTRA_DEADLINE_EARLIEST, d0 + params.hikeMinutes.min);
   const top = Math.min(EXTRA_DEADLINE_LATEST, homeBy - 1);
-  for (let d = Math.floor(top / 60) * 60; d >= lowest; d -= 60) deadlines.push(d);
+  const step = EXTRA_DEADLINE_STEP;
+  for (let d = Math.floor(top / step) * step; d >= lowest; d -= step) deadlines.push(d);
   return { departures: [d0, ...EXTRA_DEPARTURE_OFFSETS.map((m) => d0 + m)], deadlines };
 }
 

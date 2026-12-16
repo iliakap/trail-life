@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- dev script over typed arrays */
 // Dev: time a search on built data and compare the ways of applying the transport limit.
 // usage: node app/scripts/search-bench.ts [YYYY-MM-DD] [lat,lon] [--oracle]
-//   (defaults: the manifest's second day; Azrieli, Tel Aviv). Data: TRAIL_DATA_DIR or dist/data.
+//   (defaults: the manifest's second day; Azrieli, Tel Aviv; home by 23:00, as the app). Data: TRAIL_DATA_DIR or dist/data.
 import {
   backward,
   bestAccessStops,
@@ -37,6 +37,7 @@ const params: SearchParams = {
   earliestDeparture: 8 * 60,
   maxTransportMinutes: 120,
   hikeMinutes: { min: 180, max: 360 },
+  homeBy: 23 * 60, // the app's default (DEFAULT_HOME_BY in src/ui/SearchForm.tsx)
 };
 const modes: TransportLimitMode[] = ['best', 'anyRides', 'tightened', 'extraRuns'];
 for (const mode of modes) {
@@ -61,7 +62,9 @@ for (const mode of modes) {
 
 // An earlier "home by" should never find more.
 const sweep = [null, 24, 23, 22, 21, 20, 19, 18, 17, 16].map((h) => {
-  const r = searchHikes(ctx, h === null ? params : { ...params, homeBy: h * 60 });
+  const anyTime: SearchParams = { ...params };
+  delete anyTime.homeBy;
+  const r = searchHikes(ctx, h === null ? anyTime : { ...params, homeBy: h * 60 });
   return `${h === null ? 'none' : `${String(h)}:00`} ${String(r.feasibleSections)}/${String(r.feasiblePieces)}`;
 });
 console.log(`home by (sections/pieces): ${sweep.join(', ')}`);

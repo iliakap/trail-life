@@ -19,7 +19,7 @@ export type FormValues = {
  * The default "home by", minutes after midnight: one of HOME_BY_OPTIONS, or null for any time
  * (the last ride of the day).
  */
-export const DEFAULT_HOME_BY: number | null = null;
+export const DEFAULT_HOME_BY: number | null = 23 * 60;
 
 export const DEFAULT_FORM: FormValues = {
   departure: '08:00',

@@ -394,27 +394,26 @@ describe('tightening', () => {
 describe('searchRuns', () => {
   const p = { ...sampleParams, hikeMinutes: { min: 180, max: 360 } };
   const hours = (...h: number[]) => h.map((x) => x * 60);
-  it('adds every whole hour before home by, from 24:00 down to 14:00', () => {
+  it('home by, then the even hours before it, from 24:00 down to 14:00', () => {
     expect(searchRuns(p, 29 * 60, 'extraRuns').deadlines).toEqual([
       29 * 60,
-      ...hours(24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14),
+      ...hours(24, 22, 20, 18, 16, 14),
     ]);
-    expect(searchRuns(p, 20 * 60, 'extraRuns').deadlines).toEqual(
-      hours(20, 19, 18, 17, 16, 15, 14),
-    );
+    expect(searchRuns(p, 23 * 60, 'extraRuns').deadlines).toEqual(hours(23, 22, 20, 18, 16, 14));
+    expect(searchRuns(p, 20 * 60, 'extraRuns').deadlines).toEqual(hours(20, 18, 16, 14));
     expect(searchRuns(p, 17 * 60 + 30, 'extraRuns').deadlines).toEqual([
       17 * 60 + 30,
-      ...hours(17, 16, 15, 14),
+      ...hours(16, 14),
     ]);
     expect(searchRuns(p, 29 * 60, 'tightened')).toEqual({ departures: [480], deadlines: [1740] });
     // Not before the earliest departure + the shortest hike.
     const late = { ...p, earliestDeparture: 13 * 60 };
-    expect(searchRuns(late, 20 * 60, 'extraRuns').deadlines).toEqual(hours(20, 19, 18, 17, 16));
+    expect(searchRuns(late, 20 * 60, 'extraRuns').deadlines).toEqual(hours(20, 18, 16));
   });
 
-  it('an earlier home by (on the hour) runs a subset of the deadlines', () => {
+  it('an earlier home by on an even hour runs a subset of the deadlines', () => {
     const all = new Set(searchRuns(p, 29 * 60 + 3, 'extraRuns').deadlines);
-    for (const h of [15, 18, 20, 22, 24])
+    for (const h of [14, 16, 18, 20, 22, 24])
       for (const d of searchRuns(p, h * 60, 'extraRuns').deadlines) expect(all.has(d)).toBe(true);
   });
 });
