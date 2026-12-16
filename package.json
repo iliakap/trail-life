@@ -7,6 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
+    "dev": "pnpm --filter @trail-transit/app dev",
+    "build:app": "pnpm --filter @trail-transit/app build",
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
     "lint": "eslint .",
     "test": "pnpm -r test",
