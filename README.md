@@ -12,4 +12,4 @@ Plan a trail hike you can reach and leave by public transport in Israel: the bui
 pnpm i && pnpm check
 ```
 
-`pnpm check` runs typecheck, lint, Prettier check and tests for all packages. `pnpm format` rewrites files with Prettier. `spike/` is reference code and is excluded from everything.
+`pnpm check` runs typecheck, lint, Prettier check and tests for all packages. One test (`shared/src/spike-data.test.ts`) checks RAPTOR against the spike's real data for 2026-12-15; it runs when `.cache/out/20261215.bin` and `.meta.json` exist (or a folder given in `SPIKE_DATA_DIR`) and is skipped otherwise. `pnpm format` rewrites files with Prettier. `spike/` is reference code and is excluded from everything.
