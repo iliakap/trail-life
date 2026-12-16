@@ -11,7 +11,7 @@
 // - `meta.routes[r].agency` indexes `meta.agencies`.
 //
 // Optional fields are left out of the JSON when unknown (never null or ""). English names are
-// optional: the MVP ships Hebrew only.
+// optional: the build fills them from translations.txt and leaves them out when there is none.
 import { utf8Decode, utf8Encode } from './gzip.ts';
 import { NUMBERING_ID_PATTERN } from './numbering.ts';
 import { arr, FormatError, int, num, obj, optStr, str } from './validate.ts';

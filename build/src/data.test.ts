@@ -19,6 +19,7 @@ import {
   TRAILS_FILE_NAME,
 } from '@trail-transit/shared';
 import { testDataDir } from './cache.ts';
+import { addDays } from './timetable.ts';
 
 const dir = testDataDir();
 const present = existsSync(join(dir, MANIFEST_FILE_NAME));
@@ -59,6 +60,10 @@ describe.skipIf(!present)(`built data in ${dir}`, () => {
     const meta = decodeMeta(await gunzip(read(manifest.meta.path)));
     const trails = decodeTrails(await gunzip(read(manifest.trails?.path ?? TRAILS_FILE_NAME)));
     expect(checkDataset(manifest, meta, trails)).toEqual([]);
+    // Consecutive dates (a build of N days lists N of them).
+    manifest.days.forEach((day, i) => {
+      expect(day.date).toBe(addDays(manifest.days[0]?.date ?? '', i));
+    });
     for (const day of manifest.days) {
       const bytes = read(day.file.path);
       expect(bytes.length, day.file.path).toBeLessThanOrEqual(MAX_DAY_BYTES);
