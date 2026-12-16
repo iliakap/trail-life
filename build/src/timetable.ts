@@ -30,7 +30,7 @@ import {
   type TripInput,
 } from '@trail-transit/shared';
 import { log } from './cache.ts';
-import { ensureGtfs, streamCsv } from './gtfs.ts';
+import { ensureGtfs, loadTranslations, streamCsv, translationKey } from './gtfs.ts';
 import { addBoardableDepartures } from './trails/departures.ts';
 
 export type TimetableOptions = {
@@ -77,21 +77,74 @@ const WEEKDAY_COLUMNS = [
   'saturday',
 ] as const;
 
-/** "HH:MM:SS" (hours may exceed 23) -> minutes, fractional. */
-function minutes(t: string): number {
+/** English names for the biggest agencies, which translations.txt lacks. */
+const AGENCY_EN = new Map([
+  ['רכבת ישראל', 'Israel Railways'],
+  ['אגד', 'Egged'],
+]);
+
+/** "HH:MM:SS" (hours may exceed 23) -> seconds. */
+function seconds(t: string, trip: string): number {
   const a = t.indexOf(':');
   const b = t.indexOf(':', a + 1);
-  return Number(t.slice(0, a)) * 60 + Number(t.slice(a + 1, b)) + Number(t.slice(b + 1)) / 60;
+  const v =
+    a < 0 || b < 0
+      ? NaN
+      : Number(t.slice(0, a)) * 3600 + Number(t.slice(a + 1, b)) * 60 + Number(t.slice(b + 1));
+  if (!Number.isFinite(v)) throw new Error(`stop_times: trip ${trip}: bad departure_time "${t}"`);
+  return v;
 }
 
-type RawTrip = {
-  route: string;
-  mask: number;
-  seq: number[];
-  stop: string[];
-  min: number[];
-  flag: number[];
-};
+/** An append-only typed array that doubles when full. */
+class Growable<T extends Int32Array | Uint8Array> {
+  private buf: T;
+  length = 0;
+  private readonly ctor: new (n: number) => T;
+  constructor(ctor: new (n: number) => T) {
+    this.ctor = ctor;
+    this.buf = new ctor(1 << 20);
+  }
+  push(v: number): void {
+    if (this.length === this.buf.length) {
+      const bigger = new this.ctor(this.buf.length * 2);
+      bigger.set(this.buf);
+      this.buf = bigger;
+    }
+    this.buf[this.length++] = v;
+  }
+  /** The filled part (a view; do not push afterwards). */
+  done(): T {
+    return this.buf.subarray(0, this.length) as T;
+  }
+}
+
+/**
+ * English route name. The feed's route_long_name is "origin-city<->destination-city-suffix" and
+ * is not in translations.txt itself, so it is built from the English names of the two ends; both
+ * must have one. Trains show the stations only ("Mode'ein Center - Nahariya"), other routes
+ * "Stop, City - Stop, City".
+ */
+function routeNameEn(
+  longName: string,
+  type: number,
+  en: (hebrew: string) => string | undefined,
+): string | undefined {
+  const sides = longName.split('<->');
+  if (sides.length !== 2) return en(longName);
+  const end = (side: string, last: boolean): string | undefined => {
+    const text = last ? side.replace(/-\d[^-]*$/, '') : side;
+    const cut = text.lastIndexOf('-');
+    if (cut < 0) return undefined;
+    const stop = en(text.slice(0, cut));
+    if (stop === undefined) return undefined;
+    if (type === 2) return stop;
+    const city = en(text.slice(cut + 1));
+    return city !== undefined && city !== stop ? `${stop}, ${city}` : stop;
+  };
+  const a = end(sides[0] ?? '', false);
+  const b = end(sides[1] ?? '', true);
+  return a !== undefined && b !== undefined ? `${a} - ${b}` : undefined;
+}
 
 /**
  * Train stations have no city in stop_desc. Give them the city of the nearest stop that has one
@@ -144,8 +197,13 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
     if (n === 0) throw new Error(`the feed has no service on ${d} (feed ends too early?)`);
   });
 
-  // 2. Trips running on at least one of the days.
-  const trips = new Map<string, RawTrip>();
+  // 2. Trips running on at least one of the days. Per trip: its route (interned) and the days
+  //    it runs on (bit d of mask = day d).
+  const tripIndex = new Map<string, number>();
+  const routeInterned = new Map<string, number>();
+  const routeList: string[] = [];
+  const tripRoute: number[] = [];
+  const tripMask: number[] = [];
   await streamCsv(file('trips.txt'), ['route_id', 'service_id', 'trip_id'], (f, ix) => {
     const service = f[ix[1] ?? 0] ?? '';
     let mask = 0;
@@ -153,58 +211,124 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
       if (s.has(service)) mask |= 1 << d;
     });
     if (mask === 0) return;
-    trips.set(f[ix[2] ?? 0] ?? '', {
-      route: f[ix[0] ?? 0] ?? '',
-      mask,
-      seq: [],
-      stop: [],
-      min: [],
-      flag: [],
-    });
+    const route = f[ix[0] ?? 0] ?? '';
+    let r = routeInterned.get(route);
+    if (r === undefined) {
+      r = routeList.length;
+      routeList.push(route);
+      routeInterned.set(route, r);
+    }
+    tripIndex.set(f[ix[2] ?? 0] ?? '', tripRoute.length);
+    tripRoute.push(r);
+    tripMask.push(mask);
   });
-  log(`${String(trips.size)} trips on the ${String(dates.length)} days`);
+  const tripTotal = tripRoute.length;
+  log(`${String(tripTotal)} trips on the ${String(dates.length)} days`);
 
-  // 3. Stream stop_times, keeping those trips.
-  let events = 0;
+  // 3. Stream stop_times once for all days, keeping the events of those trips in typed arrays
+  //    (memory does not grow with the number of days beyond the trips that run on them).
+  const stopInterned = new Map<string, number>();
+  const stopIdList: string[] = [];
+  const evTrip = new Growable(Int32Array);
+  const evStop = new Growable(Int32Array);
+  const evSeq = new Growable(Int32Array);
+  const evSec = new Growable(Int32Array);
+  const evFlag = new Growable(Uint8Array);
   const total = await streamCsv(
     file('stop_times.txt'),
     ['trip_id', 'departure_time', 'stop_id', 'stop_sequence', 'pickup_type', 'drop_off_type'],
     (f, ix) => {
-      const t = trips.get(f[ix[0] ?? 0] ?? '');
-      if (!t) return;
-      events++;
-      t.stop.push(f[ix[2] ?? 0] ?? '');
-      t.seq.push(Number(f[ix[3] ?? 0]));
-      t.min.push(minutes(f[ix[1] ?? 0] ?? ''));
-      t.flag.push(
+      const trip = tripIndex.get(f[ix[0] ?? 0] ?? '');
+      if (trip === undefined) return;
+      const id = f[ix[2] ?? 0] ?? '';
+      let st = stopInterned.get(id);
+      if (st === undefined) {
+        st = stopIdList.length;
+        stopIdList.push(id);
+        stopInterned.set(id, st);
+      }
+      const seq = Number(f[ix[3] ?? 0]);
+      if (!Number.isInteger(seq))
+        throw new Error(
+          `stop_times: trip ${f[ix[0] ?? 0] ?? ''}: bad stop_sequence "${f[ix[3] ?? 0] ?? ''}"`,
+        );
+      evTrip.push(trip);
+      evStop.push(st);
+      evSeq.push(seq);
+      evSec.push(seconds(f[ix[1] ?? 0] ?? '', f[ix[0] ?? 0] ?? ''));
+      evFlag.push(
         (f[ix[4] ?? 0] === '1' ? NO_PICKUP : 0) | (f[ix[5] ?? 0] === '1' ? NO_DROPOFF : 0),
       );
     },
   );
+  const events = evTrip.length;
   log(`stop_times: ${String(total)} rows, ${String(events)} on our trips`);
-  for (const t of trips.values()) {
-    let sorted = true;
-    for (let i = 1; i < t.seq.length; i++)
-      if ((t.seq[i] ?? 0) < (t.seq[i - 1] ?? 0)) sorted = false;
-    if (sorted) continue;
-    const order = t.seq.map((_, i) => i).sort((a, b) => (t.seq[a] ?? 0) - (t.seq[b] ?? 0));
-    t.stop = order.map((i) => t.stop[i] ?? '');
-    t.min = order.map((i) => t.min[i] ?? 0);
-    t.flag = order.map((i) => t.flag[i] ?? 0);
+
+  // Group the events by trip (counting sort), then order each trip's events by stop_sequence.
+  const evTripA = evTrip.done();
+  const evSeqA = evSeq.done();
+  const first = new Int32Array(tripTotal + 1);
+  for (let i = 0; i < events; i++) {
+    const k = (evTripA[i] ?? 0) + 1;
+    first[k] = (first[k] ?? 0) + 1;
   }
-  const usable = [...trips.values()].filter((t) => t.stop.length >= 2);
+  for (let t = 0; t < tripTotal; t++) first[t + 1] = (first[t + 1] ?? 0) + (first[t] ?? 0);
+  const order = new Int32Array(events);
+  {
+    const fill = first.slice(0, tripTotal);
+    for (let i = 0; i < events; i++) {
+      const k = evTripA[i] ?? 0;
+      const at = fill[k] ?? 0;
+      fill[k] = at + 1;
+      order[at] = i;
+    }
+  }
+  let resorted = 0;
+  for (let t = 0; t < tripTotal; t++) {
+    const lo = first[t] ?? 0;
+    const hi = first[t + 1] ?? 0;
+    let sorted = true;
+    for (let i = lo + 1; i < hi; i++)
+      if ((evSeqA[order[i] ?? 0] ?? 0) < (evSeqA[order[i - 1] ?? 0] ?? 0)) sorted = false;
+    if (sorted) continue;
+    resorted++;
+    order.subarray(lo, hi).sort((a, b) => (evSeqA[a] ?? 0) - (evSeqA[b] ?? 0) || a - b);
+  }
+  if (resorted > 0) log(`${String(resorted)} trips had stop_times out of stop_sequence order`);
+  const evStopA = evStop.done();
+  const evSecA = evSec.done();
+  const evFlagA = evFlag.done();
+
+  // Trips with fewer than 2 stops are useless.
+  const usable: number[] = [];
+  for (let t = 0; t < tripTotal; t++)
+    if ((first[t + 1] ?? 0) - (first[t] ?? 0) >= 2) usable.push(t);
+  log(`${String(tripTotal - usable.length)} trips dropped for having fewer than 2 stops`);
 
   // 4. Stop numbering: the stops used by any usable trip, in compareStopIds order.
-  const usedStopIds = new Set<string>();
-  const usedRouteIds = new Set<string>();
+  const usedStop = new Uint8Array(stopIdList.length);
+  const usedRoute = new Uint8Array(routeList.length);
   for (const t of usable) {
-    for (const s of t.stop) usedStopIds.add(s);
-    usedRouteIds.add(t.route);
+    for (let i = first[t] ?? 0; i < (first[t + 1] ?? 0); i++)
+      usedStop[evStopA[order[i] ?? 0] ?? 0] = 1;
+    usedRoute[tripRoute[t] ?? 0] = 1;
   }
+  const usedStopIds = new Set(stopIdList.filter((_, i) => usedStop[i]));
+  const usedRouteIds = new Set(routeList.filter((_, i) => usedRoute[i]));
   const stopIds = [...usedStopIds].sort(compareStopIds);
   const numbering = await stopNumberingId(stopIds);
   const stopNumber = new Map(stopIds.map((id, i) => [id, i]));
+  const stopNumberOf = new Int32Array(stopIdList.length).fill(-1);
+  stopIdList.forEach((id, i) => {
+    stopNumberOf[i] = stopNumber.get(id) ?? -1;
+  });
   log(`${String(stopIds.length)} stops, numbering ${numbering}`);
+
+  const translations = await loadTranslations(file('translations.txt'));
+  const en = (hebrew: string): string | undefined =>
+    hebrew === ''
+      ? undefined
+      : (translations.get(translationKey(hebrew.trim())) ?? AGENCY_EN.get(hebrew));
 
   // 5. Stops, routes and agencies tables.
   const stopRows = new Map<string, MetaStop>();
@@ -232,10 +356,32 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
   });
 
   fillMissingCities(stops);
+  let nameEn = 0;
+  let cityEn = 0;
+  let cities = 0;
+  for (const s of stops) {
+    const n = en(s.name);
+    if (n !== undefined) {
+      s.nameEn = n;
+      nameEn++;
+    }
+    const c = en(s.city);
+    if (s.city !== '') cities++;
+    if (c !== undefined) {
+      s.cityEn = c;
+      cityEn++;
+    }
+  }
+  log(
+    `English names: ${String(nameEn)}/${String(stops.length)} stops, ` +
+      `${String(cityEn)}/${String(cities)} stops with a city`,
+  );
 
   const agencies: MetaAgency[] = [];
   await streamCsv(file('agency.txt'), ['agency_id', 'agency_name'], (f, ix) => {
-    agencies.push({ id: f[ix[0] ?? 0] ?? '', name: f[ix[1] ?? 0] ?? '' });
+    const name = f[ix[1] ?? 0] ?? '';
+    const nameEn = en(name);
+    agencies.push({ id: f[ix[0] ?? 0] ?? '', name, ...(nameEn ? { nameEn } : {}) });
   });
   const agencyIndex = new Map(agencies.map((a, i) => [a.id, i]));
 
@@ -248,22 +394,36 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
       if (!usedRouteIds.has(id)) return;
       const agency = agencyIndex.get(f[ix[1] ?? 0] ?? '');
       if (agency === undefined) throw new Error(`route ${id}: unknown agency`);
+      const longName = f[ix[3] ?? 0] ?? '';
+      const type = Number(f[ix[4] ?? 0]);
+      const longNameEn = routeNameEn(longName, type, en);
       routeRows.set(id, {
         shortName: f[ix[2] ?? 0] ?? '',
-        longName: f[ix[3] ?? 0] ?? '',
+        longName,
+        ...(longNameEn ? { longNameEn } : {}),
         agency,
-        type: Number(f[ix[4] ?? 0]),
+        type,
       });
     },
   );
   const routeIds = [...usedRouteIds].sort(compareStopIds);
   const routeNumber = new Map(routeIds.map((id, i) => [id, i]));
+  const routeNumberOf = new Int32Array(routeList.length).fill(-1);
+  routeList.forEach((id, i) => {
+    routeNumberOf[i] = routeNumber.get(id) ?? -1;
+  });
   const routes = routeIds.map((id) => {
     const r = routeRows.get(id);
     if (!r) throw new Error(`route ${id} is used by a trip but missing from routes.txt`);
     return r;
   });
-  log(`${String(routes.length)} routes, ${String(agencies.length)} agencies`);
+  const trainRoutes = routes.filter((r) => r.type === 2);
+  log(
+    `${String(routes.length)} routes (${String(routes.filter((r) => r.longNameEn).length)} with an ` +
+      `English name; trains ${String(trainRoutes.filter((r) => r.longNameEn).length)}/` +
+      `${String(trainRoutes.length)}), ${String(agencies.length)} agencies ` +
+      `(${String(agencies.filter((a) => a.nameEn).length)} with an English name)`,
+  );
 
   const meta: Meta = { version: 1, numbering, stops, routes, agencies };
   const stopLat = stops.map((s) => s.lat);
@@ -276,13 +436,19 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
   for (const [d, iso] of dates.entries()) {
     const inputs: TripInput[] = [];
     for (const t of usable) {
-      if (!(t.mask & (1 << d))) continue;
-      inputs.push({
-        route: routeNumber.get(t.route) ?? 0,
-        stops: t.stop.map((s) => stopNumber.get(s) ?? 0),
-        times: t.min,
-        flags: t.flag,
-      });
+      if (!((tripMask[t] ?? 0) & (1 << d))) continue;
+      const lo = first[t] ?? 0;
+      const n = (first[t + 1] ?? 0) - lo;
+      const stops = new Array<number>(n);
+      const times = new Array<number>(n);
+      const flags = new Array<number>(n);
+      for (let i = 0; i < n; i++) {
+        const e = order[lo + i] ?? 0;
+        stops[i] = stopNumberOf[evStopA[e] ?? 0] ?? 0;
+        times[i] = (evSecA[e] ?? 0) / 60;
+        flags[i] = evFlagA[e] ?? 0;
+      }
+      inputs.push({ route: routeNumberOf[tripRoute[t] ?? 0] ?? 0, stops, times, flags });
     }
     const tt = buildTimetable({
       date: isoToDateNumber(iso),

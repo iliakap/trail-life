@@ -23,7 +23,7 @@ import { addDays, buildTimetables, todayIsrael } from './timetable.ts';
 
 const { values } = parseArgs({
   options: {
-    days: { type: 'string', default: '3' },
+    days: { type: 'string', default: '14' },
     start: { type: 'string' },
     out: { type: 'string' },
     refresh: { type: 'boolean', default: false },

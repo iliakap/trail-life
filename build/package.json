@@ -7,7 +7,8 @@
     "typecheck": "tsc -p .",
     "build:data": "node src/main.ts",
     "test": "vitest run --passWithNoTests",
-    "trails": "node src/trails/cli.ts"
+    "trails": "node src/trails/cli.ts",
+    "check:determinism": "node src/determinism-check.ts"
   },
   "dependencies": {
     "@trail-transit/shared": "workspace:*",
