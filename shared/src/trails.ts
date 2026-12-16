@@ -9,27 +9,34 @@
 //     backward (i > j): length = distM[i] - distM[j], climb = climbBwdM[j] - climbBwdM[i]
 //   climbFwdM starts at 0 and never decreases; climbBwdM ends at 0 and never increases
 //   (climbBwdM[i] = climb walking from the last point back to point i).
-// - An *access point* is a point on a piece with the stops within walking reach of it
-//   (DESIGN: 2 km walk = straight line × 1.3), nearest first. stops[0] is the stop a section's
-//   walk figures refer to; the others are alternatives near the same point.
+// - *Names*: `name` is the OSM `name` tag (local language, usually Hebrew); `nameEn` is English
+//   (OSM `name:en`), optional, and the UI falls back to `name` without it. Each has its own
+//   flag, `nameGenerated` / `nameEnGenerated`, set when that name was made up by the build
+//   (DESIGN §6.3) rather than taken from OSM; the UI must mark generated names. The MVP fallback
+//   for an unnamed relation is fallbackTrailName(): "שביל אדום #12" / "Red trail #12", made in
+//   both languages and both flagged as generated.
+// - An *access point* is a point on a piece with every stop within walking reach of it
+//   (MAX_ACCESS_WALK_M = 2 km walk = straight line × 1.3), nearest first, at most the nearest
+//   MAX_STOPS_PER_ACCESS. Any of them can be used to start or end a hike there.
 // - A *section* is a directed hike along one piece from one access point to another (both on the
 //   same piece). Both directions are stored as separate sections because the climb differs.
-//   Direction is implied: forward along the piece when from.point < to.point.
-//   `minutes` = naismithMinutes(trailM + walkFromM + walkToM, climbM), rounded; walks to and
-//   from the stops count as hiking (Q11). The search (DESIGN §6.1) uses
-//   earliest[access[from].stops[0].stop] and latest[access[to].stops[0].stop].
+//   Direction is implied: forward along the piece when from.point < to.point. A section stores
+//   only the trail figures; the walks depend on which stop is used and are chosen at search
+//   time by sectionTiming(), which also computes the hiking time (walks count as hiking, Q11).
 //
-// Stop numbers are the shared numbering (DESIGN §4); `stopCount` records its size so a
-// mismatched trails file can be detected (must equal meta.stops.length).
+// Stop numbers are the shared numbering (numbering.ts). `numbering` and `stopCount` must equal
+// meta.numbering and meta.stops.length; the trail build takes both, and the stop coordinates,
+// from the meta.json.gz of the same build run.
 //
 // ## Binary layout (before gzip)
 //
 //   4 bytes   "TTRL"
 //   then a stream of varints (bytes.ts: uint = LEB128, int = zigzag LEB128, string = UTF-8):
 //   uint version (TRAILS_VERSION), uint flags (bit 0: sections carry natureShare),
-//   uint stopCount
+//   string numbering, uint stopCount
 //   uint pieceCount, then per piece:
-//     uint relationId, string name, string nameEn ("" = none), uint nameGenerated (0/1),
+//     uint relationId, string name, string nameEn ("" = none),
+//     uint nameFlags (bit 0 nameGenerated, bit 1 nameEnGenerated),
 //     string colour, string network, uint pointCount,
 //     then five columns of pointCount ints each, every one delta-coded from the previous value
 //     (starting from 0): round(lat × 1e5), round(lon × 1e5), round(distM), round(climbFwdM),
@@ -37,12 +44,14 @@
 //   uint accessPointCount, then per access point:
 //     uint piece, uint point, uint stopCount, then per stop: uint stop, uint round(walkM)
 //   uint sectionCount, then per section:
-//     uint from, uint to, uint round(trailM), uint round(climbM), uint round(walkFromM),
-//     uint round(walkToM), uint round(minutes), [uint round(natureShare × 100) if flag bit 0]
+//     uint from, uint to, uint round(trailM), uint round(climbM),
+//     [uint round(natureShare × 100) if flag bit 0]
 //
-// Precision after a round trip: coordinates 1e-5° (about 1 m), meters and minutes whole.
+// Precision after a round trip: coordinates 1e-5° (about 1 m), meters whole.
 
 import { ByteReader, ByteWriter } from './bytes.ts';
+import { NUMBERING_ID_PATTERN } from './numbering.ts';
+import { UNREACHED_BACKWARD, UNREACHED_FORWARD } from './raptor.ts';
 
 export const TRAILS_VERSION = 1;
 const MAGIC = [0x54, 0x54, 0x52, 0x4c]; // "TTRL"
@@ -54,6 +63,8 @@ const COORD_SCALE = 1e5;
 export const TRAIL_SAMPLE_STEP_M = 50;
 /** Farthest walk between a stop and its access point, meters (walking distance, i.e. ×1.3). */
 export const MAX_ACCESS_WALK_M = 2000;
+/** Most stops kept per access point (the nearest ones). */
+export const MAX_STOPS_PER_ACCESS = 10;
 /** Section trail length range, meters. */
 export const MIN_SECTION_M = 3000;
 export const MAX_SECTION_M = 25000;
@@ -61,6 +72,34 @@ export const MAX_SECTION_M = 25000;
 /** Naismith's rule (DESIGN §6.5): 15 min per km (4 km/h) plus 1 min per 10 m of climb. */
 export function naismithMinutes(distanceM: number, climbM: number): number {
   return (distanceM / 1000) * 15 + climbM / 10;
+}
+
+const HEBREW_COLOURS: Record<string, string> = {
+  red: 'אדום',
+  blue: 'כחול',
+  green: 'ירוק',
+  black: 'שחור',
+  orange: 'כתום',
+  purple: 'סגול',
+  yellow: 'צהוב',
+  white: 'לבן',
+  brown: 'חום',
+  gray: 'אפור',
+  grey: 'אפור',
+};
+
+/**
+ * The MVP name for an unnamed piece, "<Colour> trail #<ref>" in Hebrew and English, e.g.
+ * { name: "שביל אדום #12", nameEn: "Red trail #12" }. Without a colour: "שביל #12" / "Trail #12";
+ * without a ref the " #<ref>" part is left out. Both names are generated: set nameGenerated and
+ * nameEnGenerated.
+ */
+export function fallbackTrailName(colour: string, ref: string): { name: string; nameEn: string } {
+  const c = colour.trim().toLowerCase();
+  const suffix = ref.trim() === '' ? '' : ` #${ref.trim()}`;
+  const he = c === '' ? 'שביל' : `שביל ${HEBREW_COLOURS[c] ?? c}`;
+  const en = c === '' ? 'Trail' : `${c.charAt(0).toUpperCase()}${c.slice(1)} trail`;
+  return { name: `${he}${suffix}`, nameEn: `${en}${suffix}` };
 }
 
 export type TrailPoints = {
@@ -78,12 +117,14 @@ export type TrailPoints = {
 export type TrailPiece = {
   /** OSM relation id. Several pieces can share one if the relation doesn't join up. */
   relationId: number;
-  /** Display name: OSM `name` (usually Hebrew), or a generated one. Never empty. */
+  /** OSM `name` (local language, usually Hebrew), or a generated one. Never empty. */
   name: string;
-  /** English name (OSM `name:en`, or generated). */
-  nameEn?: string;
-  /** True when the name was generated (DESIGN §6.3); the UI must mark it as such. */
+  /** True when `name` was generated (DESIGN §6.3); the UI must mark it as such. */
   nameGenerated: boolean;
+  /** English name: OSM `name:en`, or generated. Optional; the UI falls back to `name`. */
+  nameEn?: string;
+  /** True when `nameEn` was generated. False when there's no nameEn. */
+  nameEnGenerated: boolean;
   /** Trail-marking colour from `osmc:symbol` (e.g. "red"), "" if unknown. */
   colour: string;
   /** OSM `network` tag (e.g. "lwn", "rwn", "nwn"), "" if none. */
@@ -103,7 +144,7 @@ export type AccessPoint = {
   piece: number;
   /** Index into that piece's points. */
   point: number;
-  /** Non-empty, sorted by walkM ascending. */
+  /** Non-empty, sorted by walkM ascending, at most MAX_STOPS_PER_ACCESS. */
   stops: AccessStop[];
 };
 
@@ -116,17 +157,13 @@ export type Section = {
   trailM: number;
   /** Climb along the trail in this direction, meters. */
   climbM: number;
-  /** Walk from accessPoints[from].stops[0] to the trail, meters. */
-  walkFromM: number;
-  /** Walk from the trail to accessPoints[to].stops[0], meters. */
-  walkToM: number;
-  /** naismithMinutes(trailM + walkFromM + walkToM, climbM), rounded. */
-  minutes: number;
   /** Share of trail length outside built-up land, 0..1 (DESIGN §6.4). Not built in the MVP. */
   natureShare?: number;
 };
 
 export type Trails = {
+  /** Stop numbering id this file was built against (== meta.numbering). */
+  numbering: string;
   /** Size of the shared stop numbering this file was built against. */
   stopCount: number;
   pieces: TrailPiece[];
@@ -144,6 +181,9 @@ export function encodeTrails(trails: Trails): Uint8Array {
   w.uint(TRAILS_VERSION);
   const withNature = trails.sections[0]?.natureShare !== undefined;
   w.uint(withNature ? FLAG_NATURE : 0);
+  if (!NUMBERING_ID_PATTERN.test(trails.numbering))
+    throw new Error(`trails: bad numbering id "${trails.numbering}"`);
+  w.string(trails.numbering);
   w.uint(trails.stopCount);
 
   w.uint(trails.pieces.length);
@@ -151,7 +191,9 @@ export function encodeTrails(trails: Trails): Uint8Array {
     w.uint(piece.relationId);
     w.string(piece.name);
     w.string(piece.nameEn ?? '');
-    w.uint(piece.nameGenerated ? 1 : 0);
+    w.uint(
+      (piece.nameGenerated ? 1 : 0) | (piece.nameEn !== undefined && piece.nameEnGenerated ? 2 : 0),
+    );
     w.string(piece.colour);
     w.string(piece.network);
     const { lat, lon, distM, climbFwdM, climbBwdM } = piece.points;
@@ -194,9 +236,6 @@ export function encodeTrails(trails: Trails): Uint8Array {
     w.uint(s.to);
     w.uint(Math.round(s.trailM));
     w.uint(Math.round(s.climbM));
-    w.uint(Math.round(s.walkFromM));
-    w.uint(Math.round(s.walkToM));
-    w.uint(Math.round(s.minutes));
     if (withNature) {
       if (s.natureShare === undefined)
         throw new Error('trails: natureShare missing on some sections');
@@ -215,6 +254,7 @@ export function decodeTrails(bytes: Uint8Array): Trails {
   if (version !== TRAILS_VERSION)
     throw new Error(`trails: version ${String(version)}, expected ${String(TRAILS_VERSION)}`);
   const flags = r.uint();
+  const numbering = r.string();
   const stopCount = r.uint();
 
   const pieces: TrailPiece[] = [];
@@ -222,7 +262,9 @@ export function decodeTrails(bytes: Uint8Array): Trails {
     const relationId = r.uint();
     const name = r.string();
     const nameEn = r.string();
-    const nameGenerated = r.uint() === 1;
+    const nameFlags = r.uint();
+    const nameGenerated = (nameFlags & 1) !== 0;
+    const nameEnGenerated = (nameFlags & 2) !== 0;
     const colour = r.string();
     const network = r.string();
     const count = r.uint();
@@ -242,7 +284,15 @@ export function decodeTrails(bytes: Uint8Array): Trails {
       climbFwdM: column(1),
       climbBwdM: column(1),
     };
-    const piece: TrailPiece = { relationId, name, nameGenerated, colour, network, points };
+    const piece: TrailPiece = {
+      relationId,
+      name,
+      nameGenerated,
+      nameEnGenerated,
+      colour,
+      network,
+      points,
+    };
     pieces.push(nameEn === '' ? piece : { ...piece, nameEn });
   }
 
@@ -262,14 +312,11 @@ export function decodeTrails(bytes: Uint8Array): Trails {
       to: r.uint(),
       trailM: r.uint(),
       climbM: r.uint(),
-      walkFromM: r.uint(),
-      walkToM: r.uint(),
-      minutes: r.uint(),
     };
     sections.push((flags & FLAG_NATURE) !== 0 ? { ...s, natureShare: r.uint() / 100 } : s);
   }
   if (!r.done) throw new Error('trails: trailing bytes');
-  return { stopCount, pieces, accessPoints, sections };
+  return { numbering, stopCount, pieces, accessPoints, sections };
 }
 
 /**
@@ -281,10 +328,14 @@ export function checkTrails(trails: Trails, maxProblems = 20, toleranceM = 2): s
   const add = (msg: string) => {
     if (problems.length < maxProblems) problems.push(msg);
   };
+  if (!NUMBERING_ID_PATTERN.test(trails.numbering)) add('bad numbering id');
   trails.pieces.forEach((piece, i) => {
     const { lat, distM, climbFwdM, climbBwdM } = piece.points;
     const n = lat.length;
     if (piece.name.trim() === '') add(`piece ${String(i)}: empty name`);
+    if (piece.nameEn?.trim() === '') add(`piece ${String(i)}: empty nameEn (leave it out)`);
+    if (piece.nameEnGenerated && piece.nameEn === undefined)
+      add(`piece ${String(i)}: nameEnGenerated without nameEn`);
     if (n < 2) add(`piece ${String(i)}: fewer than 2 points`);
     if (distM[0] !== 0 || climbFwdM[0] !== 0 || climbBwdM[n - 1] !== 0)
       add(`piece ${String(i)}: distM/climbFwdM must start at 0 and climbBwdM end at 0`);
@@ -306,7 +357,11 @@ export function checkTrails(trails: Trails, maxProblems = 20, toleranceM = 2): s
     if (a.point >= piece.points.lat.length)
       add(`access point ${String(i)}: no point ${String(a.point)}`);
     if (a.stops.length === 0) add(`access point ${String(i)}: no stops`);
+    if (a.stops.length > MAX_STOPS_PER_ACCESS)
+      add(`access point ${String(i)}: more than ${String(MAX_STOPS_PER_ACCESS)} stops`);
     a.stops.forEach((s, j) => {
+      if (s.walkM > MAX_ACCESS_WALK_M + toleranceM)
+        add(`access point ${String(i)}: stop ${String(s.stop)} too far`);
       if (s.stop >= trails.stopCount)
         add(`access point ${String(i)}: stop ${String(s.stop)} out of range`);
       if (j > 0 && s.walkM < (a.stops[j - 1]?.walkM ?? 0))
@@ -340,15 +395,100 @@ export function checkTrails(trails: Trails, maxProblems = 20, toleranceM = 2): s
       add(`section ${String(i)}: trailM disagrees with the points`);
     if (Math.abs(climbM - s.climbM) > toleranceM)
       add(`section ${String(i)}: climbM disagrees with the points`);
-    if (Math.abs((from.stops[0]?.walkM ?? NaN) - s.walkFromM) > toleranceM)
-      add(`section ${String(i)}: walkFromM != access stop walk`);
-    if (Math.abs((to.stops[0]?.walkM ?? NaN) - s.walkToM) > toleranceM)
-      add(`section ${String(i)}: walkToM != access stop walk`);
-    const minutes = naismithMinutes(s.trailM + s.walkFromM + s.walkToM, s.climbM);
-    if (Math.abs(minutes - s.minutes) > 1)
-      add(`section ${String(i)}: minutes disagree with Naismith`);
     if (s.natureShare !== undefined && !(s.natureShare >= 0 && s.natureShare <= 1))
       add(`section ${String(i)}: natureShare out of 0..1`);
   });
   return problems;
+}
+
+export type SectionTiming = {
+  /** Stop the hike starts from (one of accessPoints[section.from].stops). */
+  fromStop: number;
+  /** Walk from fromStop to the trail, meters. */
+  walkFromM: number;
+  /** Earliest arrival at fromStop: earliest[fromStop]. */
+  arriveStop: number;
+  /** When the trail itself is reached: arriveStop + the walk at Naismith pace (minutes). */
+  trailStart: number;
+  /** Stop the hike ends at (one of accessPoints[section.to].stops). */
+  toStop: number;
+  /** Walk from the trail to toStop, meters. */
+  walkToM: number;
+  /** Latest departure from toStop: latest[toStop]. */
+  leaveStop: number;
+  /** When the trail must be left: leaveStop − the walk at Naismith pace (minutes). */
+  trailEnd: number;
+  /** naismithMinutes(trailM + walkFromM + walkToM, climbM): the hike including both walks. */
+  hikeMinutes: number;
+  /** leaveStop − arriveStop − hikeMinutes. The hike fits when it's >= 0. */
+  margin: number;
+};
+
+/**
+ * Time a section against forward/backward RAPTOR results (DESIGN §6.1 step 4).
+ *
+ * Over the `from` access point's stops it picks the one with the earliest
+ *   trailStart = earliest[s] + naismithMinutes(walkM, 0)
+ * and over the `to` access point's stops the one with the latest
+ *   trailEnd = latest[s] − naismithMinutes(walkM, 0).
+ * Walks count as hiking (Q11), so hikeMinutes = naismithMinutes(trailM + walkFromM + walkToM,
+ * climbM), and margin = leaveStop − arriveStop − hikeMinutes = trailEnd − trailStart −
+ * naismithMinutes(trailM, climbM): choosing the two stops separately maximizes the margin.
+ * Ties go to the shorter walk. `fromOk` / `toOk` can exclude stops (e.g. over the transport
+ * limit). Unreached stops (UNREACHED_FORWARD / UNREACHED_BACKWARD) are skipped. Returns null
+ * when no usable stop is left at either end. Doesn't filter on the margin.
+ */
+export function sectionTiming(
+  trails: Trails,
+  section: Section,
+  earliest: ArrayLike<number>,
+  latest: ArrayLike<number>,
+  options: { fromOk?: (stop: number) => boolean; toOk?: (stop: number) => boolean } = {},
+): SectionTiming | null {
+  const from = trails.accessPoints[section.from];
+  const to = trails.accessPoints[section.to];
+  if (!from || !to) return null;
+  let fromBest: AccessStop | undefined;
+  let fromStart = Infinity;
+  for (const a of from.stops) {
+    const t = earliest[a.stop];
+    if (t === undefined || t === UNREACHED_FORWARD) continue;
+    if (options.fromOk && !options.fromOk(a.stop)) continue;
+    const start = t + naismithMinutes(a.walkM, 0);
+    if (start < fromStart || (start === fromStart && fromBest && a.walkM < fromBest.walkM)) {
+      fromStart = start;
+      fromBest = a;
+    }
+  }
+  let toBest: AccessStop | undefined;
+  let toEnd = -Infinity;
+  for (const a of to.stops) {
+    const t = latest[a.stop];
+    if (t === undefined || t === UNREACHED_BACKWARD) continue;
+    if (options.toOk && !options.toOk(a.stop)) continue;
+    const end = t - naismithMinutes(a.walkM, 0);
+    if (end > toEnd || (end === toEnd && toBest && a.walkM < toBest.walkM)) {
+      toEnd = end;
+      toBest = a;
+    }
+  }
+  if (!fromBest || !toBest) return null;
+  const arriveStop = earliest[fromBest.stop] ?? NaN;
+  const leaveStop = latest[toBest.stop] ?? NaN;
+  const hikeMinutes = naismithMinutes(
+    section.trailM + fromBest.walkM + toBest.walkM,
+    section.climbM,
+  );
+  return {
+    fromStop: fromBest.stop,
+    walkFromM: fromBest.walkM,
+    arriveStop,
+    trailStart: fromStart,
+    toStop: toBest.stop,
+    walkToM: toBest.walkM,
+    leaveStop,
+    trailEnd: toEnd,
+    hikeMinutes,
+    margin: leaveStop - arriveStop - hikeMinutes,
+  };
 }

@@ -14,6 +14,12 @@ import { tinyNetwork } from './testing.ts';
 import { dateNumberToIso, formatTime, isoToDateNumber, parseTime, weekdayOf } from './time.ts';
 import { checkTimetable, decodeTimetable, encodeTimetable, NO_PICKUP } from './timetable.ts';
 import { buildTimetable } from './timetable-builder.ts';
+import { checkDataset } from './dataset.ts';
+import { compareStopIds, stopNumberingId } from './numbering.ts';
+import { sampleDataset } from './testing.ts';
+import { fallbackTrailName, sectionTiming } from './trails.ts';
+import { backward, forward, UNREACHED_BACKWARD, UNREACHED_FORWARD } from './raptor.ts';
+import { buildIndex, stopsNear } from './timetable-index.ts';
 import {
   checkTrails,
   decodeTrails,
@@ -81,6 +87,7 @@ describe('timetable format', () => {
   it('splits trips that overtake into separate FIFO patterns', () => {
     const tt = buildTimetable({
       date: 20261215,
+      numbering: '0123456789abcdef',
       stopLat: [31, 31.1, 31.2],
       stopLon: [35, 35, 35],
       routeCount: 2,
@@ -177,7 +184,7 @@ describe('meta format', () => {
       /agency/,
     );
     expect(() => parseMeta({ ...meta, version: 2 })).toThrow(/version/);
-    expect(() => parseMeta({ ...meta, stops: [{ name: 'x' }] })).toThrow(/stops\[0\]\.code/);
+    expect(() => parseMeta({ ...meta, stops: [{ name: 'x' }] })).toThrow(/stops\[0\]\.stopId/);
   });
 });
 
@@ -194,6 +201,7 @@ describe('manifest format', () => {
           fetchedAt: '2026-12-15T04:50:00Z',
         },
       },
+      numbering: '0123456789abcdef',
       stopCount: 4,
       routeCount: 2,
       days: [
@@ -232,6 +240,7 @@ describe('trails format', () => {
       name: 'שביל אדום #12',
       nameEn: 'Red trail #12',
       nameGenerated: true,
+      nameEnGenerated: true,
       colour: 'red',
       network: 'lwn',
       points: { lat, lon, distM, climbFwdM, climbBwdM },
@@ -240,32 +249,26 @@ describe('trails format', () => {
 
   function sampleTrails(natureShare?: number): Trails {
     const piece = samplePiece();
-    const section = (
-      from: number,
-      to: number,
-      trailM: number,
-      climbM: number,
-      walkFromM: number,
-      walkToM: number,
-    ) => {
-      const s: Section = {
-        from,
-        to,
-        trailM,
-        climbM,
-        walkFromM,
-        walkToM,
-        minutes: Math.round(naismithMinutes(trailM + walkFromM + walkToM, climbM)),
-      };
+    const section = (from: number, to: number, trailM: number, climbM: number) => {
+      const s: Section = { from, to, trailM, climbM };
       return natureShare === undefined ? s : { ...s, natureShare };
     };
     const plain: TrailPiece = samplePiece();
     delete plain.nameEn;
     return {
+      numbering: '0123456789abcdef',
       stopCount: 4,
       pieces: [
         piece,
-        { ...plain, relationId: 99, name: 'Plain', nameGenerated: false, colour: '', network: '' },
+        {
+          ...plain,
+          relationId: 99,
+          name: 'Plain',
+          nameGenerated: false,
+          nameEnGenerated: false,
+          colour: '',
+          network: '',
+        },
       ],
       accessPoints: [
         {
@@ -278,7 +281,7 @@ describe('trails format', () => {
         },
         { piece: 0, point: 18, stops: [{ stop: 3, walkM: 800 }] },
       ],
-      sections: [section(0, 1, 800, 26, 120, 800), section(1, 0, 800, 6, 800, 120)],
+      sections: [section(0, 1, 800, 26), section(1, 0, 800, 6)],
     };
   }
 
@@ -290,13 +293,17 @@ describe('trails format', () => {
     expect(checkTrails(back)).toEqual([]);
     expect(encodeTrails(back)).toEqual(bytes);
     expect(back.stopCount).toBe(4);
+    expect(back.numbering).toBe('0123456789abcdef');
     expect(back.sections).toEqual(trails.sections);
     expect(back.accessPoints[0]?.stops[1]?.walkM).toBe(340);
     const [p, q] = back.pieces;
     expect(p?.name).toBe('שביל אדום #12');
     expect(p?.nameEn).toBe('Red trail #12');
     expect(p?.nameGenerated).toBe(true);
+    expect(p?.nameEnGenerated).toBe(true);
     expect(q && 'nameEn' in q).toBe(false);
+    expect(q?.nameGenerated).toBe(false);
+    expect(q?.nameEnGenerated).toBe(false);
     const orig = trails.pieces[0]?.points;
     for (const [i, v] of (p?.points.lat ?? []).entries())
       expect(v).toBeCloseTo(orig?.lat[i] ?? NaN, 5);
@@ -333,5 +340,181 @@ describe('trails format', () => {
     expect(problems).toMatch(/empty name/);
     expect(problems).toMatch(/out of range/);
     expect(problems).toMatch(/climbM disagrees/);
+  });
+});
+
+describe('stop numbering', () => {
+  it('orders numeric stop ids numerically and hashes the list', async () => {
+    const ids = ['10', '9', 'A1', '100', '2'];
+    expect([...ids].sort(compareStopIds)).toEqual(['2', '9', '10', '100', 'A1']);
+    const id = await stopNumberingId(['2', '9', '10']);
+    expect(id).toMatch(/^[0-9a-f]{16}$/);
+    expect(await stopNumberingId(['2', '9', '10'])).toBe(id);
+    expect(await stopNumberingId(['2', '9', '11'])).not.toBe(id);
+    await expect(stopNumberingId(['9', '2'])).rejects.toThrow(/sorted/);
+  });
+
+  it('is stored in the timetable header', () => {
+    const tt = { ...sample().tt, numbering: '00ff00ff12345678' };
+    expect(decodeTimetable(encodeTimetable(tt)).numbering).toBe('00ff00ff12345678');
+    expect(() => encodeTimetable({ ...tt, numbering: 'nope' })).toThrow(/numbering/);
+  });
+});
+
+describe('trail names', () => {
+  it('makes the MVP fallback in both languages', () => {
+    expect(fallbackTrailName('red', '12')).toEqual({
+      name: 'שביל אדום #12',
+      nameEn: 'Red trail #12',
+    });
+    expect(fallbackTrailName('Blue', '')).toEqual({ name: 'שביל כחול', nameEn: 'Blue trail' });
+    expect(fallbackTrailName('', '7')).toEqual({ name: 'שביל #7', nameEn: 'Trail #7' });
+  });
+});
+
+describe('sectionTiming', () => {
+  // One section from access point 0 (stops 0, 1) to access point 1 (stops 2, 3).
+  const trails: Trails = {
+    numbering: '0123456789abcdef',
+    stopCount: 5,
+    pieces: [],
+    accessPoints: [
+      {
+        piece: 0,
+        point: 0,
+        stops: [
+          { stop: 0, walkM: 200 }, // 3 min walk
+          { stop: 1, walkM: 1000 }, // 15 min walk
+        ],
+      },
+      {
+        piece: 0,
+        point: 10,
+        stops: [
+          { stop: 2, walkM: 400 }, // 6 min
+          { stop: 3, walkM: 2000 }, // 30 min
+        ],
+      },
+    ],
+    sections: [{ from: 0, to: 1, trailM: 8000, climbM: 300 }],
+  };
+  const section = trails.sections[0] ?? { from: 0, to: 1, trailM: 0, climbM: 0 };
+  const U = UNREACHED_FORWARD;
+  const B = UNREACHED_BACKWARD;
+
+  it('picks the stops that give the most time on the trail', () => {
+    // Stop 0 at 10:00 -> trail at 10:03; stop 1 at 09:30 -> trail at 09:45: stop 1 wins.
+    // Stop 2 leaves 17:00 -> trail end 16:54; stop 3 leaves 18:00 -> 17:30: stop 3 wins.
+    const earliest = [600, 570, U, U, U];
+    const latest = [B, B, 1020, 1080, B];
+    const t = sectionTiming(trails, section, earliest, latest);
+    expect(t).toEqual({
+      fromStop: 1,
+      walkFromM: 1000,
+      arriveStop: 570,
+      trailStart: 585,
+      toStop: 3,
+      walkToM: 2000,
+      leaveStop: 1080,
+      trailEnd: 1050,
+      hikeMinutes: naismithMinutes(8000 + 1000 + 2000, 300), // 195
+      margin: 1080 - 570 - 195,
+    });
+    expect((t?.trailEnd ?? 0) - (t?.trailStart ?? 0) - naismithMinutes(8000, 300)).toBe(t?.margin);
+  });
+
+  it('skips unreached and excluded stops, and gives null when an end has none', () => {
+    const earliest = [600, U, U, U, U];
+    const latest = [B, B, 1020, 1080, B];
+    expect(
+      sectionTiming(trails, section, earliest, latest, { toOk: (s) => s !== 3 }),
+    ).toMatchObject({
+      fromStop: 0,
+      toStop: 2,
+      hikeMinutes: naismithMinutes(8000 + 200 + 400, 300),
+    });
+    expect(sectionTiming(trails, section, [U, U, U, U, U], latest)).toBeNull();
+    expect(sectionTiming(trails, section, earliest, latest, { fromOk: () => false })).toBeNull();
+  });
+});
+
+describe('sample dataset and checkDataset', () => {
+  it('produces four consistent files that decode', async () => {
+    const ds = await sampleDataset();
+    const paths = [...ds.files.keys()].sort();
+    expect(paths).toEqual([
+      'manifest.json',
+      'meta.json.gz',
+      'trails.bin.gz',
+      'tt-20261215.bin.gz',
+      'tt-20261218.bin.gz',
+    ]);
+    const manifest = decodeManifest(ds.files.get('manifest.json') ?? new Uint8Array());
+    const read = async (path: string) => {
+      const bytes = ds.files.get(path);
+      if (!bytes) throw new Error(`missing ${path}`);
+      const file = path === manifest.meta.path ? manifest.meta : manifest.trails;
+      if (file?.path === path) expect(await sha256Hex(bytes)).toBe(file.sha256);
+      return gunzip(bytes);
+    };
+    const meta = decodeMeta(await read(manifest.meta.path));
+    const trails = decodeTrails(await read(manifest.trails?.path ?? ''));
+    expect(checkTrails(trails)).toEqual([]);
+    for (const d of manifest.days) {
+      const bytes = ds.files.get(d.file.path) ?? new Uint8Array();
+      expect(await sha256Hex(bytes)).toBe(d.file.sha256);
+      expect(bytes.length).toBe(d.file.bytes);
+      const day = decodeTimetable(await gunzip(bytes));
+      expect(checkTimetable(day)).toEqual([]);
+      expect(checkDataset(manifest, meta, trails, day)).toEqual([]);
+    }
+    expect(
+      trails.pieces.map((p) => [p.name, p.nameGenerated, p.nameEn, p.nameEnGenerated]),
+    ).toEqual([
+      ['שביל אדום #12', true, 'Red trail #12', true],
+      ['נחל דוגמה', false, 'Nahal Dugma', false],
+    ]);
+    expect(meta.stops.map((s) => s.stopId)).toEqual(
+      [...meta.stops.map((s) => s.stopId)].sort(compareStopIds),
+    );
+  });
+
+  it('has hikes you can reach from Azrieli and get home from', async () => {
+    const ds = await sampleDataset();
+    const day = ds.days[0];
+    if (!day) throw new Error('no day');
+    const ix = buildIndex(day);
+    const near = stopsNear(ix, 32.0745, 34.7918, 1000);
+    const out = forward(
+      ix,
+      near.map((n) => ({ stop: n.stop, time: 420 + n.minutes, walkMinutes: n.minutes })),
+    );
+    const back = backward(
+      ix,
+      near.map((n) => ({ stop: n.stop, time: 1320 - n.minutes, walkMinutes: n.minutes })),
+    );
+    const feasible = ds.trails.sections
+      .map((s) => sectionTiming(ds.trails, s, out.best, back.best))
+      .filter((t) => t !== null && t.margin >= 0);
+    expect(feasible.length).toBe(ds.trails.sections.length);
+  });
+
+  it('reports files from different builds', async () => {
+    const ds = await sampleDataset();
+    const day = ds.days[0];
+    if (!day) throw new Error('no day');
+    const other = '0000000000000000';
+    expect(checkDataset(ds.manifest, { ...ds.meta, numbering: other }).join('\n')).toMatch(
+      /meta uses stop numbering/,
+    );
+    expect(checkDataset(ds.manifest, undefined, { ...ds.trails, stopCount: 3 }).join('\n')).toMatch(
+      /trails has 3 stops/,
+    );
+    expect(
+      checkDataset(ds.manifest, undefined, undefined, { ...day, numbering: other }).join('\n'),
+    ).toMatch(/timetable 2026-12-15 uses/);
+    expect(
+      checkDataset(ds.manifest, undefined, undefined, { ...day, date: 20261216 }).join('\n'),
+    ).toMatch(/not one of the manifest/);
   });
 });

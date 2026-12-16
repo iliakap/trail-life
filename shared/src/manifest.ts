@@ -7,9 +7,12 @@
 // - `sha256` and `bytes` describe the file exactly as served (the gzipped bytes). The service
 //   worker can use the hash as a cache key.
 // - `days` is sorted by date, one entry per service day with a timetable.
+// - `numbering` is the stop numbering id (numbering.ts), equal to meta.numbering, every
+//   timetable's numbering and trails.bin's numbering.
 // - `stopCount`/`routeCount` must equal meta.stops.length / meta.routes.length and every
 //   timetable's stopCount / routeCount (the shared numbering, DESIGN §4).
 import { sha256Hex, utf8Decode, utf8Encode } from './gzip.ts';
+import { NUMBERING_ID_PATTERN } from './numbering.ts';
 import { arr, FormatError, int, obj, optStr, str } from './validate.ts';
 
 export const MANIFEST_VERSION = 1;
@@ -49,6 +52,8 @@ export type Manifest = {
   builtAt: string;
   /** Data sources by name. Well-known keys: "gtfs", "osm", "srtm". */
   sources: Record<string, SourceInfo>;
+  /** Stop numbering id, 16 hex digits. */
+  numbering: string;
   stopCount: number;
   routeCount: number;
   /** One timetable per service day, sorted by date. `date` is ISO "YYYY-MM-DD". */
@@ -64,6 +69,12 @@ export function encodeManifest(m: Manifest): Uint8Array {
 
 export function decodeManifest(bytes: Uint8Array): Manifest {
   return parseManifest(JSON.parse(utf8Decode(bytes)));
+}
+
+function numberingId(v: unknown, path: string): string {
+  const id = str(v, path);
+  if (!NUMBERING_ID_PATTERN.test(id)) throw new FormatError(`${path}: expected 16 hex digits`);
+  return id;
 }
 
 function dataFile(v: unknown, path: string): DataFile {
@@ -109,6 +120,7 @@ export function parseManifest(json: unknown): Manifest {
     version: MANIFEST_VERSION,
     builtAt: str(m.builtAt, 'manifest.builtAt'),
     sources,
+    numbering: numberingId(m.numbering, 'manifest.numbering'),
     stopCount: int(m.stopCount, 'manifest.stopCount'),
     routeCount: int(m.routeCount, 'manifest.routeCount'),
     days,

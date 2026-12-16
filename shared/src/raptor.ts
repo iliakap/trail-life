@@ -14,10 +14,17 @@
 //   So a forward journey can end with a walk from the last stop it rode to, and a backward one
 //   can start with a walk to the first stop it rides from. Access/egress walks from the origin
 //   are the caller's job (pass them in as access/egress times).
+//   Walks start from each stop's best *ride* time of the round, even when that ride doesn't
+//   improve the stop's own label (which may come from a walk): the round-k label of a stop is
+//   the best over (a) at most k-1 rides, (b) k rides ending with a ride, and (c) k rides then
+//   one walk from the best k-ride arrival at a neighbour.
 // - Pickup/drop-off rules: no boarding at NO_PICKUP stops, no getting off at NO_DROPOFF stops.
 // - Per-ride-count results: rounds[k][s] is the best time at s using at most k rides, and it
 //   only differs from rounds[k-1][s] when k rides are strictly better than k-1 (Pareto on
 //   time × rides). journey() can rebuild the journey for any of those ride counts.
+// - Home times: homeRounds[k][s] is when the journey behind rounds[k][s] leaves home (forward)
+//   or gets home (backward), using each seed's walkMinutes. So the transport time of a stop is
+//   best[s] − home[s] (forward) or home[s] − best[s] (backward) without rebuilding journeys.
 // - Trips past midnight on the same service day are fine (times > 1440). One day only.
 import { NO_DROPOFF, NO_PICKUP } from './timetable.ts';
 import type { TimetableIndex } from './timetable-index.ts';
@@ -36,8 +43,15 @@ export type RaptorOptions = {
   transferMinutes?: number;
 };
 
-/** A stop and a time: access/egress points, journey ends. */
+/** A stop and a time: journey ends. */
 export type StopTime = { stop: number; time: number };
+
+/**
+ * An access (forward) or egress (backward) point: be at `stop` at `time`. `walkMinutes` is the
+ * walk between home and the stop (default 0), used only for the home times: forward, the time
+ * is normally departure + walkMinutes; backward, deadline − walkMinutes.
+ */
+export type Seed = { stop: number; time: number; walkMinutes?: number };
 
 export type Direction = 'forward' | 'backward';
 
@@ -47,14 +61,22 @@ const VIA_RIDE = 1;
 const VIA_WALK = 2;
 const VIA_SEED = 3; // round 0: access or egress
 
+/** Home time placeholder while the label still comes straight from a seed. */
+const HOME_AT_SEED = -0x80000000;
+
 /** Per-round back-pointers for rebuilding journeys. */
 type RoundTrace = {
   via: Uint8Array;
-  /** For stops reached by a ride in this round: [pattern, trip, boardPos, alightPos] at s*4. */
+  /**
+   * Best ride of the round at each stop: [pattern, trip, boardPos, alightPos] at s*4, valid when
+   * rideTime[s] is reached. Set even when the ride didn't improve the stop's label.
+   */
   ride: Int32Array;
-  /** Time at the stop by that ride (arrival forward, departure backward). */
+  /** Time at the stop by that ride (arrival forward, departure backward); unreached if none. */
   rideTime: Int32Array;
-  /** For stops reached by a walk in this round: the stop at the other end. */
+  /** Home time of the journey behind that ride. */
+  rideHome: Int32Array;
+  /** For stops whose label came from a walk this round: the stop at the other end. */
   walkOther: Int32Array;
   walkMinutes: Uint16Array;
 };
@@ -65,6 +87,15 @@ export type RaptorResult = {
   best: Int32Array;
   /** rounds[k][s]: best time at s with at most k rides. rounds[0] = access/egress times. */
   rounds: Int32Array[];
+  /**
+   * Home time of the journey behind rounds[k][s] (the one journey() rebuilds): forward, when it
+   * leaves home (first ride's departure − the seed's walkMinutes; for a seed stop itself,
+   * its time − walkMinutes); backward, when it gets home (last ride's arrival + walkMinutes).
+   * Equals `unreached` where rounds[k][s] does.
+   */
+  homeRounds: Int32Array[];
+  /** Home time for `best`: homeRounds[last]. */
+  home: Int32Array;
   /** UNREACHED_FORWARD or UNREACHED_BACKWARD. */
   unreached: number;
   /** Back-pointers, parallel to rounds. Internal to journey(). */
@@ -103,52 +134,92 @@ export type Leg = RideLeg | WalkLeg;
  *
  * Forward: `from` is the access stop and the access time, `to` is the stop asked for and its
  * arrival time. Backward: `from` is the stop asked for and its latest departure, `to` is the
- * egress stop and its egress time (the deadline there).
+ * egress stop and its egress time (the deadline there). `home` is homeRounds[rides][stop].
  */
 export type Journey = {
   direction: Direction;
   rides: number;
   from: StopTime;
   to: StopTime;
+  home: number;
   legs: Leg[];
 };
 
-function newTrace(S: number, withRides: boolean): RoundTrace {
+function newTrace(S: number, withRides: boolean, unreached: number): RoundTrace {
+  const n = withRides ? S : 0;
   return {
     via: new Uint8Array(S),
-    ride: new Int32Array(withRides ? S * 4 : 0),
-    rideTime: new Int32Array(withRides ? S : 0),
-    walkOther: new Int32Array(withRides ? S : 0),
-    walkMinutes: new Uint16Array(withRides ? S : 0),
+    ride: new Int32Array(n * 4),
+    rideTime: new Int32Array(n).fill(unreached),
+    rideHome: new Int32Array(n),
+    walkOther: new Int32Array(n),
+    walkMinutes: new Uint16Array(n),
   };
 }
 
-function seed(
-  ix: TimetableIndex,
-  points: readonly StopTime[],
-  unreached: number,
-  better: (a: number, b: number) => boolean,
-) {
+type Search = {
+  forward: boolean;
+  unreached: number;
+  label0: Int32Array;
+  home0: Int32Array;
+  seedWalk: Int32Array;
+  trace0: RoundTrace;
+  marked: number[];
+};
+
+function seed(ix: TimetableIndex, points: readonly Seed[], forward: boolean): Search {
   const S = ix.tt.stopCount;
-  const label = new Int32Array(S).fill(unreached);
-  const trace = newTrace(S, false);
+  const unreached = forward ? UNREACHED_FORWARD : UNREACHED_BACKWARD;
+  const label0 = new Int32Array(S).fill(unreached);
+  const home0 = new Int32Array(S).fill(unreached);
+  const seedWalk = new Int32Array(S);
+  const trace0 = newTrace(S, false, unreached);
   const marked: number[] = [];
-  for (const { stop, time } of points) {
+  for (const { stop, time, walkMinutes = 0 } of points) {
     if (!(stop >= 0 && stop < S)) throw new RangeError(`stop ${String(stop)} out of range`);
     if (!Number.isInteger(time)) throw new RangeError(`time ${String(time)} is not whole minutes`);
-    if (better(time, label[stop]!)) {
-      if (trace.via[stop] === VIA_NONE) marked.push(stop);
-      label[stop] = time;
-      trace.via[stop] = VIA_SEED;
+    if (!Number.isInteger(walkMinutes) || walkMinutes < 0)
+      throw new RangeError(`walkMinutes ${String(walkMinutes)} is not whole minutes`);
+    const better = forward ? time < label0[stop]! : time > label0[stop]!;
+    if (better) {
+      if (trace0.via[stop] === VIA_NONE) marked.push(stop);
+      label0[stop] = time;
+      home0[stop] = HOME_AT_SEED;
+      seedWalk[stop] = walkMinutes;
+      trace0.via[stop] = VIA_SEED;
     }
   }
-  return { label, trace, marked };
+  return { forward, unreached, label0, home0, seedWalk, trace0, marked };
+}
+
+/** Replace HOME_AT_SEED by the seed's own home time in every round. */
+function finish(
+  direction: Direction,
+  s: Search,
+  best: Int32Array,
+  rounds: Int32Array[],
+  homeRounds: Int32Array[],
+  trace: RoundTrace[],
+): RaptorResult {
+  const sign = s.forward ? -1 : 1;
+  for (const home of homeRounds)
+    for (let i = 0; i < home.length; i++)
+      if (home[i] === HOME_AT_SEED) home[i] = s.label0[i]! + sign * s.seedWalk[i]!;
+  return {
+    direction,
+    best,
+    rounds,
+    homeRounds,
+    home: homeRounds[homeRounds.length - 1]!,
+    unreached: s.unreached,
+    trace,
+  };
 }
 
 /** Earliest arrival at every stop, leaving each access stop at (or after) its time. */
 export function forward(
   ix: TimetableIndex,
-  access: readonly StopTime[],
+  access: readonly Seed[],
   options: RaptorOptions = {},
 ): RaptorResult {
   const { tt } = ix;
@@ -164,20 +235,24 @@ export function forward(
   const P = patternStopStart.length - 1;
   const maxRides = options.maxRides ?? DEFAULT_MAX_RIDES;
   const transfer = options.transferMinutes ?? DEFAULT_TRANSFER_MINUTES;
+  const UNREACHED = UNREACHED_FORWARD;
 
-  const first = seed(ix, access, UNREACHED_FORWARD, (a, b) => a < b);
-  const best = first.label.slice();
-  const rounds = [first.label];
-  const trace = [first.trace];
-  let marked = first.marked;
+  const sr = seed(ix, access, true);
+  const best = sr.label0.slice();
+  const rounds = [sr.label0];
+  const homeRounds = [sr.home0];
+  const trace = [sr.trace0];
+  let marked = sr.marked;
   const isMarked = new Uint8Array(S);
   const queuePos = new Int32Array(P).fill(-1);
   const queue: number[] = [];
 
   for (let k = 1; k <= maxRides && marked.length > 0; k++) {
     const prev = rounds[k - 1]!;
+    const prevHome = homeRounds[k - 1]!;
     const label = prev.slice();
-    const tr = newTrace(S, true);
+    const home = prevHome.slice();
+    const tr = newTrace(S, true, UNREACHED);
     const slack = k === 1 ? 0 : transfer;
 
     // Patterns through the stops improved last round, from the earliest such position.
@@ -195,7 +270,8 @@ export function forward(
       }
     }
 
-    const byRide: number[] = [];
+    const improved: number[] = [];
+    const rode: number[] = []; // stops with a ride time this round: where walks start
     for (const p of queue) {
       const base = patternStopStart[p]!;
       const n = patternStopStart[p + 1]! - base;
@@ -204,27 +280,33 @@ export function forward(
       let trip = -1;
       let tripBase = 0;
       let boardPos = -1;
+      let tripHome = 0;
       for (let pos = queuePos[p]!; pos < n; pos++) {
         const s = patternStops[base + pos]!;
         const flags = patternStopFlags[base + pos]!;
         if (trip >= 0 && (flags & NO_DROPOFF) === 0) {
           const t = times[tripBase + pos]!;
-          if (t < best[s]!) {
-            label[s] = best[s] = t;
-            tr.via[s] = VIA_RIDE;
+          if (t < tr.rideTime[s]!) {
+            if (tr.rideTime[s] === UNREACHED) rode.push(s);
+            tr.rideTime[s] = t;
+            tr.rideHome[s] = tripHome;
             tr.ride[s * 4] = p;
             tr.ride[s * 4 + 1] = trip;
             tr.ride[s * 4 + 2] = boardPos;
             tr.ride[s * 4 + 3] = pos;
-            tr.rideTime[s] = t;
-            if (isMarked[s] === 0) {
-              isMarked[s] = 1;
-              byRide.push(s);
+            if (t < best[s]!) {
+              label[s] = best[s] = t;
+              home[s] = tripHome;
+              tr.via[s] = VIA_RIDE;
+              if (isMarked[s] === 0) {
+                isMarked[s] = 1;
+                improved.push(s);
+              }
             }
           }
         }
         const ready = prev[s]!;
-        if (ready !== UNREACHED_FORWARD && (flags & NO_PICKUP) === 0) {
+        if (ready !== UNREACHED && (flags & NO_PICKUP) === 0) {
           const need = ready + slack;
           if (trip === -1 || need <= times[tripBase + pos]!) {
             // Earliest trip at or after `need`. Trips are FIFO, so binary search; only trips
@@ -241,6 +323,8 @@ export function forward(
               trip = lo;
               tripBase = tripTimeStart[lo]!;
               boardPos = pos;
+              const h = prevHome[s]!;
+              tripHome = h === HOME_AT_SEED ? times[tripBase + pos]! - sr.seedWalk[s]! : h;
             }
           }
         }
@@ -248,37 +332,38 @@ export function forward(
       queuePos[p] = -1;
     }
 
-    // One walking transfer after the ride.
-    const byWalk: number[] = [];
-    for (const s of byRide) {
+    // One walking transfer after the ride, from each stop's best ride arrival.
+    for (const s of rode) {
       const arrived = tr.rideTime[s]!;
       for (let i = ix.footStart[s]!; i < ix.footStart[s + 1]!; i++) {
         const q = ix.footTo[i]!;
         const t = arrived + ix.footMinutes[i]!;
         if (t < best[q]!) {
           label[q] = best[q] = t;
+          home[q] = tr.rideHome[s]!;
           tr.via[q] = VIA_WALK;
           tr.walkOther[q] = s;
           tr.walkMinutes[q] = ix.footMinutes[i]!;
           if (isMarked[q] === 0) {
             isMarked[q] = 1;
-            byWalk.push(q);
+            improved.push(q);
           }
         }
       }
     }
-    marked = byRide.concat(byWalk);
+    marked = improved;
     rounds.push(label);
+    homeRounds.push(home);
     trace.push(tr);
   }
   for (const s of marked) isMarked[s] = 0;
-  return { direction: 'forward', best, rounds, unreached: UNREACHED_FORWARD, trace };
+  return finish('forward', sr, best, rounds, homeRounds, trace);
 }
 
 /** Latest departure from every stop that still reaches an egress stop by its time. */
 export function backward(
   ix: TimetableIndex,
-  egress: readonly StopTime[],
+  egress: readonly Seed[],
   options: RaptorOptions = {},
 ): RaptorResult {
   const { tt } = ix;
@@ -294,20 +379,24 @@ export function backward(
   const P = patternStopStart.length - 1;
   const maxRides = options.maxRides ?? DEFAULT_MAX_RIDES;
   const transfer = options.transferMinutes ?? DEFAULT_TRANSFER_MINUTES;
+  const UNREACHED = UNREACHED_BACKWARD;
 
-  const first = seed(ix, egress, UNREACHED_BACKWARD, (a, b) => a > b);
-  const best = first.label.slice();
-  const rounds = [first.label];
-  const trace = [first.trace];
-  let marked = first.marked;
+  const sr = seed(ix, egress, false);
+  const best = sr.label0.slice();
+  const rounds = [sr.label0];
+  const homeRounds = [sr.home0];
+  const trace = [sr.trace0];
+  let marked = sr.marked;
   const isMarked = new Uint8Array(S);
   const queuePos = new Int32Array(P).fill(-1);
   const queue: number[] = [];
 
   for (let k = 1; k <= maxRides && marked.length > 0; k++) {
     const prev = rounds[k - 1]!;
+    const prevHome = homeRounds[k - 1]!;
     const label = prev.slice();
-    const tr = newTrace(S, true);
+    const home = prevHome.slice();
+    const tr = newTrace(S, true, UNREACHED);
     const slack = k === 1 ? 0 : transfer;
 
     // Patterns through the stops improved last round, from the latest such position.
@@ -325,7 +414,8 @@ export function backward(
       }
     }
 
-    const byRide: number[] = [];
+    const improved: number[] = [];
+    const rode: number[] = [];
     for (const p of queue) {
       const base = patternStopStart[p]!;
       const t0 = patternTripStart[p]!;
@@ -333,27 +423,33 @@ export function backward(
       let trip = -1;
       let tripBase = 0;
       let alightPos = -1;
+      let tripHome = 0;
       for (let pos = queuePos[p]!; pos >= 0; pos--) {
         const s = patternStops[base + pos]!;
         const flags = patternStopFlags[base + pos]!;
         if (trip >= 0 && (flags & NO_PICKUP) === 0) {
           const t = times[tripBase + pos]!;
-          if (t > best[s]!) {
-            label[s] = best[s] = t;
-            tr.via[s] = VIA_RIDE;
+          if (t > tr.rideTime[s]!) {
+            if (tr.rideTime[s] === UNREACHED) rode.push(s);
+            tr.rideTime[s] = t;
+            tr.rideHome[s] = tripHome;
             tr.ride[s * 4] = p;
             tr.ride[s * 4 + 1] = trip;
             tr.ride[s * 4 + 2] = pos;
             tr.ride[s * 4 + 3] = alightPos;
-            tr.rideTime[s] = t;
-            if (isMarked[s] === 0) {
-              isMarked[s] = 1;
-              byRide.push(s);
+            if (t > best[s]!) {
+              label[s] = best[s] = t;
+              home[s] = tripHome;
+              tr.via[s] = VIA_RIDE;
+              if (isMarked[s] === 0) {
+                isMarked[s] = 1;
+                improved.push(s);
+              }
             }
           }
         }
         const ready = prev[s]!;
-        if (ready !== UNREACHED_BACKWARD && (flags & NO_DROPOFF) === 0) {
+        if (ready !== UNREACHED && (flags & NO_DROPOFF) === 0) {
           const need = ready - slack;
           if (trip === -1 || times[tripBase + pos]! <= need) {
             // Latest trip at or before `need`; only trips after the current one can be better.
@@ -369,6 +465,8 @@ export function backward(
               trip = lo - 1;
               tripBase = tripTimeStart[trip]!;
               alightPos = pos;
+              const h = prevHome[s]!;
+              tripHome = h === HOME_AT_SEED ? times[tripBase + pos]! + sr.seedWalk[s]! : h;
             }
           }
         }
@@ -376,31 +474,32 @@ export function backward(
       queuePos[p] = -1;
     }
 
-    // One walking transfer before the ride.
-    const byWalk: number[] = [];
-    for (const s of byRide) {
+    // One walking transfer before the ride, to each stop's best ride departure.
+    for (const s of rode) {
       const departs = tr.rideTime[s]!;
       for (let i = ix.footStart[s]!; i < ix.footStart[s + 1]!; i++) {
         const q = ix.footTo[i]!;
         const t = departs - ix.footMinutes[i]!;
         if (t > best[q]!) {
           label[q] = best[q] = t;
+          home[q] = tr.rideHome[s]!;
           tr.via[q] = VIA_WALK;
           tr.walkOther[q] = s;
           tr.walkMinutes[q] = ix.footMinutes[i]!;
           if (isMarked[q] === 0) {
             isMarked[q] = 1;
-            byWalk.push(q);
+            improved.push(q);
           }
         }
       }
     }
-    marked = byRide.concat(byWalk);
+    marked = improved;
     rounds.push(label);
+    homeRounds.push(home);
     trace.push(tr);
   }
   for (const s of marked) isMarked[s] = 0;
-  return { direction: 'backward', best, rounds, unreached: UNREACHED_BACKWARD, trace };
+  return finish('backward', sr, best, rounds, homeRounds, trace);
 }
 
 export function isReached(r: RaptorResult, stop: number): boolean {
@@ -440,6 +539,7 @@ export function journey(
   k = Math.min(k, r.rounds.length - 1);
   if (k < 0 || r.rounds[k]![stop] === r.unreached) return null;
   const end: StopTime = { stop, time: r.rounds[k]![stop]! };
+  const home = r.homeRounds[k]![stop]!;
   const legs: Leg[] = [];
   let s = stop;
   let usedRides = 0;
@@ -508,6 +608,7 @@ export function journey(
     rides: usedRides,
     from: fwd ? seedEnd : end,
     to: fwd ? end : seedEnd,
+    home,
     legs,
   };
 }

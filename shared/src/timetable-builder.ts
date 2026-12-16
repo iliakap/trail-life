@@ -20,6 +20,8 @@ export type TripInput = {
 export type TimetableInput = {
   /** Service day, YYYYMMDD. */
   date: number;
+  /** Stop numbering id (numbering.ts). */
+  numbering: string;
   /** Coordinates for every stop of the shared numbering. */
   stopLat: ArrayLike<number>;
   stopLon: ArrayLike<number>;
@@ -98,6 +100,7 @@ export function buildTimetable(input: TimetableInput): Timetable {
   }
   const tt: Timetable = {
     date: input.date,
+    numbering: input.numbering,
     stopCount,
     routeCount: input.routeCount,
     stopLat: Float32Array.from(input.stopLat),

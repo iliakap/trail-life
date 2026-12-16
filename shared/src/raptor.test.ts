@@ -10,7 +10,9 @@ import {
   type Journey,
   type RaptorResult,
 } from './raptor.ts';
-import { tinyNetwork, type TinyNetwork } from './testing.ts';
+import { tinyNetwork, type TinyNetwork, type TinyStopTime } from './testing.ts';
+import { formatTime } from './time.ts';
+import { NO_DROPOFF, NO_PICKUP } from './timetable.ts';
 import { buildTimetable } from './timetable-builder.ts';
 import { buildIndex } from './timetable-index.ts';
 
@@ -475,7 +477,14 @@ describe('backward RAPTOR', () => {
         trips.push({ route: line, stops, times });
       }
     }
-    const tt = buildTimetable({ date: 20261215, stopLat, stopLon, routeCount: 30, trips });
+    const tt = buildTimetable({
+      date: 20261215,
+      numbering: '0123456789abcdef',
+      stopLat,
+      stopLon,
+      routeCount: 30,
+      trips,
+    });
     const ix = buildIndex(tt);
     expect(ix.footTo.length).toBe(0);
     let checked = 0;
@@ -525,7 +534,332 @@ describe('journey', () => {
       rides: 0,
       from: { stop: net.stop('A'), time: 0 },
       to: { stop: net.stop('A'), time: 0 },
+      home: 0,
       legs: [],
     });
   });
+});
+
+// Reference RAPTOR without any pruning or queueing: round k = best over at most k-1 rides,
+// k rides ending with a ride, and k rides then one walk from the best k-ride time at a
+// neighbour. Slow and obviously correct; the real thing must give identical labels.
+type Net = TinyNetwork;
+const INF = Number.POSITIVE_INFINITY;
+
+function referenceForward(
+  net: Net,
+  seeds: { stop: number; time: number }[],
+  K: number,
+  slack: number,
+) {
+  const { tt, index: ix } = net;
+  const S = tt.stopCount;
+  const P = tt.patternStopStart.length - 1;
+  let tau: number[] = new Array<number>(S).fill(INF);
+  for (const a of seeds) tau[a.stop] = Math.min(tau[a.stop] ?? INF, a.time);
+  const rounds = [tau.slice()];
+  for (let k = 1; k <= K; k++) {
+    const ride: number[] = new Array<number>(S).fill(INF);
+    const sl = k === 1 ? 0 : slack;
+    for (let p = 0; p < P; p++) {
+      const b0 = tt.patternStopStart[p] ?? 0;
+      const n = (tt.patternStopStart[p + 1] ?? 0) - b0;
+      for (let t = tt.patternTripStart[p] ?? 0; t < (tt.patternTripStart[p + 1] ?? 0); t++) {
+        const tb = tt.tripTimeStart[t] ?? 0;
+        let boarded = false;
+        for (let i = 0; i < n; i++) {
+          const s = tt.patternStops[b0 + i] ?? 0;
+          const f = tt.patternStopFlags[b0 + i] ?? 0;
+          const time = tt.times[tb + i] ?? 0;
+          if (boarded && (f & NO_DROPOFF) === 0) ride[s] = Math.min(ride[s] ?? INF, time);
+          if ((f & NO_PICKUP) === 0 && (tau[s] ?? INF) + sl <= time) boarded = true;
+        }
+      }
+    }
+    const next = tau.map((x, s) => Math.min(x, ride[s] ?? INF));
+    for (let s = 0; s < S; s++) {
+      const r = ride[s] ?? INF;
+      if (r === INF) continue;
+      for (let i = ix.footStart[s] ?? 0; i < (ix.footStart[s + 1] ?? 0); i++) {
+        const q = ix.footTo[i] ?? 0;
+        next[q] = Math.min(next[q] ?? INF, r + (ix.footMinutes[i] ?? 0));
+      }
+    }
+    tau = next;
+    rounds.push(tau.slice());
+  }
+  return rounds;
+}
+
+function referenceBackward(
+  net: Net,
+  seeds: { stop: number; time: number }[],
+  K: number,
+  slack: number,
+) {
+  const { tt, index: ix } = net;
+  const S = tt.stopCount;
+  const P = tt.patternStopStart.length - 1;
+  let tau: number[] = new Array<number>(S).fill(-INF);
+  for (const a of seeds) tau[a.stop] = Math.max(tau[a.stop] ?? -INF, a.time);
+  const rounds = [tau.slice()];
+  for (let k = 1; k <= K; k++) {
+    const ride: number[] = new Array<number>(S).fill(-INF);
+    const sl = k === 1 ? 0 : slack;
+    for (let p = 0; p < P; p++) {
+      const b0 = tt.patternStopStart[p] ?? 0;
+      const n = (tt.patternStopStart[p + 1] ?? 0) - b0;
+      for (let t = tt.patternTripStart[p] ?? 0; t < (tt.patternTripStart[p + 1] ?? 0); t++) {
+        const tb = tt.tripTimeStart[t] ?? 0;
+        let canAlight = false;
+        for (let i = n - 1; i >= 0; i--) {
+          const s = tt.patternStops[b0 + i] ?? 0;
+          const f = tt.patternStopFlags[b0 + i] ?? 0;
+          const time = tt.times[tb + i] ?? 0;
+          if (canAlight && (f & NO_PICKUP) === 0) ride[s] = Math.max(ride[s] ?? -INF, time);
+          if ((f & NO_DROPOFF) === 0 && time <= (tau[s] ?? -INF) - sl) canAlight = true;
+        }
+      }
+    }
+    const next = tau.map((x, s) => Math.max(x, ride[s] ?? -INF));
+    for (let s = 0; s < S; s++) {
+      const r = ride[s] ?? -INF;
+      if (r === -INF) continue;
+      for (let i = ix.footStart[s] ?? 0; i < (ix.footStart[s + 1] ?? 0); i++) {
+        const q = ix.footTo[i] ?? 0;
+        next[q] = Math.max(next[q] ?? -INF, r - (ix.footMinutes[i] ?? 0));
+      }
+    }
+    tau = next;
+    rounds.push(tau.slice());
+  }
+  return rounds;
+}
+
+function randomWalkyNetwork(seed: number): Net {
+  let x = seed;
+  const rand = () => (x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const nStops = 25;
+  // Stops scattered over ~2 km, so many are within walking distance of each other.
+  const stops: Record<string, [number, number]> = {};
+  for (let i = 0; i < nStops; i++)
+    stops[`S${String(i)}`] = [31.5 + rand() * 0.02, 34.8 + rand() * 0.02];
+  const trips: { route: string; stopTimes: TinyStopTime[] }[] = [];
+  for (let k = 0; k < 12; k++) {
+    const len = 2 + Math.floor(rand() * 5);
+    const seq = Array.from({ length: len }, () => `S${String(Math.floor(rand() * nStops))}`); // loops allowed
+    const rules = seq.map(() => {
+      const r = rand();
+      return r < 0.1 ? ('no-pickup' as const) : r < 0.2 ? ('no-dropoff' as const) : null;
+    });
+    const hops = seq.map(() => Math.floor(rand() * 15));
+    let start = 360 + Math.floor(rand() * 60);
+    for (let t = 0, nt = 1 + Math.floor(rand() * 4); t < nt; t++) {
+      let time = start;
+      trips.push({
+        route: `R${String(k)}`,
+        stopTimes: seq.map((s, i): TinyStopTime => {
+          time += i > 0 ? (hops[i] ?? 0) : 0;
+          const rule = rules[i];
+          return rule ? [s, formatTime(time), rule] : [s, formatTime(time)];
+        }),
+      });
+      start += 10 + Math.floor(rand() * 60);
+    }
+  }
+  return tinyNetwork({ stops, trips });
+}
+
+describe('RAPTOR against an unpruned reference, with walking', () => {
+  const asNumber = (v: number | undefined, unreached: number, inf: number) =>
+    v === unreached ? inf : (v ?? NaN);
+
+  it('forward and backward labels match on 300 random networks', () => {
+    let compared = 0;
+    let walkLabels = 0;
+    const mismatches: string[] = [];
+    for (let seed = 1; seed <= 300; seed++) {
+      const net = randomWalkyNetwork(seed);
+      const S = net.tt.stopCount;
+      const access = [
+        { stop: 0, time: 360, walkMinutes: 3 },
+        { stop: 1, time: 380, walkMinutes: 7 },
+      ];
+      const egress = [
+        { stop: 0, time: 600, walkMinutes: 3 },
+        { stop: 1, time: 590, walkMinutes: 7 },
+      ];
+      const f = forward(net.index, access);
+      const b = backward(net.index, egress);
+      const rf = referenceForward(net, access, 4, TRANSFER);
+      const rb = referenceBackward(net, egress, 4, TRANSFER);
+      for (const [res, ref, inf] of [
+        [f, rf, INF],
+        [b, rb, -INF],
+      ] as const) {
+        for (let k = 0; k <= 4; k++) {
+          // RAPTOR stops early when nothing changes; later rounds equal the last one.
+          const label = res.rounds[Math.min(k, res.rounds.length - 1)];
+          for (let s = 0; s < S; s++) {
+            compared++;
+            const got = asNumber(label?.[s], res.unreached, inf);
+            const want = ref[k]?.[s];
+            if (got !== want && mismatches.length < 5)
+              mismatches.push(
+                `seed ${String(seed)} ${res.direction} k=${String(k)} stop ${String(s)}: got ${String(got)}, want ${String(want)}`,
+              );
+          }
+        }
+        // Every label's journey hangs together and its home time is right.
+        for (let k = 0; k < res.rounds.length; k++) {
+          for (let s = 0; s < S; s++) {
+            if (res.rounds[k]?.[s] === res.unreached) continue;
+            if (k > 0 && res.rounds[k]?.[s] === res.rounds[k - 1]?.[s]) continue;
+            const j = journey(net.index, res, s, k);
+            if (!j) throw new Error('no journey');
+            expectConsistent(j);
+            if (j.legs.some((l) => l.kind === 'walk')) walkLabels++;
+            const fwd = res.direction === 'forward';
+            const seedStop = fwd ? j.from.stop : j.to.stop;
+            const walk =
+              (fwd ? access : egress).find((a) => a.stop === seedStop)?.walkMinutes ?? NaN;
+            const rides = j.legs.filter((l) => l.kind === 'ride');
+            const expectedHome = fwd
+              ? (rides[0]?.departure ?? j.from.time) - walk
+              : (rides[rides.length - 1]?.arrival ?? j.to.time) + walk;
+            expect(j.home).toBe(expectedHome);
+            expect(res.homeRounds[k]?.[s]).toBe(expectedHome);
+          }
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+    expect(compared).toBeGreaterThan(50_000);
+    expect(walkLabels).toBeGreaterThan(500); // the networks really exercise walking
+  });
+
+  it('starts walks from a ride arrival that does not improve the stop itself', () => {
+    // Round 1: ride to W (08:02), walk to X (08:07). Round 2: a second ride gets to X at 08:10,
+    // no better than 08:07, but a walk from that ride reaches Y, which nothing else reaches.
+    const net = tinyNetwork({
+      stops: {
+        A: [31.5, 34.8],
+        W: [31.6, 34.8],
+        X: [31.6 + 0.00235, 34.8], // 5 min from W
+        Y: [31.6 + 0.0047, 34.8], // 5 min from X, 10 from W (too far to walk)
+        B: [31.7, 34.8],
+      },
+      trips: [
+        {
+          route: '1',
+          stopTimes: [
+            ['A', '08:00'],
+            ['W', '08:02'],
+          ],
+        },
+        {
+          route: '2',
+          stopTimes: [
+            ['W', '08:05'],
+            ['B', '08:07'],
+            ['X', '08:10'],
+          ],
+        },
+      ],
+    });
+    const r = forward(net.index, [{ stop: net.stop('A'), time: net.time('08:00') }]);
+    expect(at(net, r, 'X')).toBe(net.time('08:07'));
+    expect(at(net, r, 'Y')).toBe(net.time('08:15'));
+    const j = journey(net.index, r, net.stop('Y'));
+    if (!j) throw new Error('no journey');
+    expectConsistent(j);
+    expect(rideSummary(net, j)).toEqual(['1 A@480->W@482', '2 W@485->X@490', 'walk X->Y 5']);
+
+    // The mirror image backward, home at A by 09:00.
+    const back = tinyNetwork({
+      stops: {
+        W: [31.6, 34.8],
+        X: [31.6 + 0.00235, 34.8],
+        Y: [31.6 + 0.0047, 34.8],
+        B: [31.7, 34.8],
+        A: [31.5, 34.8],
+      },
+      trips: [
+        {
+          route: '1',
+          stopTimes: [
+            ['W', '08:58'],
+            ['A', '09:00'],
+          ],
+        },
+        {
+          route: '2',
+          stopTimes: [
+            ['X', '08:50'],
+            ['B', '08:53'],
+            ['W', '08:55'],
+          ],
+        },
+      ],
+    });
+    const rb = backward(back.index, [{ stop: back.stop('A'), time: back.time('09:00') }]);
+    expect(rb.best[back.stop('X')]).toBe(back.time('08:53'));
+    expect(rb.best[back.stop('Y')]).toBe(back.time('08:45'));
+  });
+
+  it('reports home times for transport limits', () => {
+    const net = tinyNetwork({
+      stops: ['A', 'B', 'C'],
+      trips: [
+        {
+          route: '1',
+          stopTimes: [
+            ['A', '09:00'],
+            ['B', '09:30'],
+          ],
+        },
+        {
+          route: '2',
+          stopTimes: [
+            ['B', '09:40'],
+            ['C', '10:00'],
+          ],
+        },
+        {
+          route: '2',
+          stopTimes: [
+            ['C', '17:00'],
+            ['B', '17:20'],
+          ],
+        },
+        {
+          route: '1',
+          stopTimes: [
+            ['B', '17:30'],
+            ['A', '18:00'],
+          ],
+        },
+      ],
+    });
+    // Ready to leave home at 08:00, 10 minutes' walk from A: really leave at 08:50.
+    const f = forward(net.index, [
+      { stop: net.stop('A'), time: net.time('08:10'), walkMinutes: 10 },
+    ]);
+    expect(f.home[net.stop('C')]).toBe(net.time('08:50'));
+    expect(f.home[net.stop('A')]).toBe(net.time('08:00'));
+    expect(f.home[net.stop('B')]).toBe(net.time('08:50'));
+    // Home by 23:00: the journey from C gets home at 18:10.
+    const b = backward(net.index, [
+      { stop: net.stop('A'), time: net.time('22:50'), walkMinutes: 10 },
+    ]);
+    expect(b.best[net.stop('C')]).toBe(net.time('17:00'));
+    expect(b.home[net.stop('C')]).toBe(net.time('18:10'));
+    expect(b.home[net.stop('A')]).toBe(net.time('23:00'));
+    expect(b.best[net.stop('B')]).toBe(net.time('17:30'));
+    expect(b.home[net.stop('B')]).toBe(net.time('18:10'));
+  });
+
+  it.todo(
+    'chooses fewer rides when within N minutes of the fastest (DESIGN §6.1 step 6, after the MVP)',
+  );
 });

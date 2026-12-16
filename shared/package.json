@@ -9,6 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "sample-data": "node src/scripts/write-sample-data.ts"
   }
 }

@@ -12,3 +12,5 @@ export * from './raptor.ts';
 export * from './meta.ts';
 export * from './manifest.ts';
 export * from './trails.ts';
+export * from './numbering.ts';
+export * from './dataset.ts';

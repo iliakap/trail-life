@@ -1,8 +1,11 @@
 // `meta.json.gz`: names for stops and routes, shared by all days (DESIGN §4, step 2).
 //
 // Gzipped UTF-8 JSON of a {@link Meta} object. Indexing is the contract:
-// - `meta.stops[s]` describes stop number s of the shared stop numbering, the same numbers as
-//   in every timetable (`tt.stopCount === meta.stops.length`) and in trails.bin.
+// - `meta.stops[s]` describes stop number s of the shared stop numbering (numbering.ts): stops
+//   are sorted by GTFS stop_id with compareStopIds(), and `meta.numbering` is the numbering id
+//   of that list. The same numbers and id are used in every timetable (`tt.stopCount ===
+//   meta.stops.length`, `tt.numbering === meta.numbering`), in trails.bin and in the manifest.
+//   The trail build reads stop numbers and coordinates from this file (same build run).
 // - `meta.routes[r]` describes route r, the value in `tt.tripRoute` (`tt.routeCount ===
 //   meta.routes.length`). Route numbering is shared by all days too.
 // - `meta.routes[r].agency` indexes `meta.agencies`.
@@ -10,11 +13,14 @@
 // Optional fields are left out of the JSON when unknown (never null or ""). English names are
 // optional: the MVP ships Hebrew only.
 import { utf8Decode, utf8Encode } from './gzip.ts';
+import { NUMBERING_ID_PATTERN } from './numbering.ts';
 import { arr, FormatError, int, num, obj, optStr, str } from './validate.ts';
 
 export const META_VERSION = 1;
 
 export type MetaStop = {
+  /** GTFS stop_id. The numbering is these ids in compareStopIds() order. */
+  stopId: string;
   /** GTFS stop_code: the number on the sign. "" if none. */
   code: string;
   /** Hebrew name (GTFS stop_name). */
@@ -51,6 +57,8 @@ export type MetaAgency = {
 
 export type Meta = {
   version: typeof META_VERSION;
+  /** Stop numbering id (numbering.ts): 16 hex digits. */
+  numbering: string;
   stops: MetaStop[];
   routes: MetaRoute[];
   agencies: MetaAgency[];
@@ -112,6 +120,7 @@ export function parseMeta(json: unknown): Meta {
     const p = `meta.stops[${String(i)}]`;
     const o = obj(s, p);
     let stop: MetaStop = {
+      stopId: str(o.stopId, `${p}.stopId`),
       code: str(o.code, `${p}.code`),
       name: str(o.name, `${p}.name`),
       city: str(o.city, `${p}.city`),
@@ -122,5 +131,8 @@ export function parseMeta(json: unknown): Meta {
     stop = withOpt(stop, 'cityEn', optStr(o.cityEn, `${p}.cityEn`));
     return stop;
   });
-  return { version: META_VERSION, stops, routes, agencies };
+  const numbering = str(m.numbering, 'meta.numbering');
+  if (!NUMBERING_ID_PATTERN.test(numbering))
+    throw new FormatError('meta.numbering: expected 16 hex digits');
+  return { version: META_VERSION, numbering, stops, routes, agencies };
 }

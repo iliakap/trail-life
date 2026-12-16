@@ -10,9 +10,10 @@
 // *Times* are whole minutes after midnight of the service day, and can exceed 1440 for trips
 // that run past midnight (see time.ts). One time per stop: the feed has arrival == departure.
 //
-// *Stops* use the shared stop numbering (DESIGN §4): the same numbers in every day file, in
-// `meta.json.gz` and in `trails.bin.gz`. A day file contains every stop of the numbering, even
-// those with no service that day, so `stopCount === meta.stops.length` for every day.
+// *Stops* use the shared stop numbering (DESIGN §4, numbering.ts): the same numbers in every
+// day file, in `meta.json.gz` and in `trails.bin.gz`, identified by the `numbering` id stored
+// in each of them. A day file contains every stop of the numbering, even those with no service
+// that day, so `stopCount === meta.stops.length` for every day.
 //
 // *Routes*: `tripRoute[t]` indexes `meta.routes` (also shared by all days), and
 // `routeCount === meta.routes.length`.
@@ -24,6 +25,7 @@
 //   u32 date        service day as YYYYMMDD
 //   u32 stopCount
 //   u32 routeCount
+//   u32 numbering[2] the stop numbering id (16 hex digits) as two u32: high 8 digits, low 8
 //   u32 length[i]   element count of each array in TIMETABLE_ARRAYS order (9 words)
 //   then each array in TIMETABLE_ARRAYS order, each starting at a multiple of 4 bytes
 //   (zero padding between), so decoding is zero-copy views over one ArrayBuffer.
@@ -36,11 +38,13 @@ export const NO_PICKUP = 1;
 export const NO_DROPOFF = 2;
 
 export const TIMETABLE_MAGIC = 0x31545454;
-export const TIMETABLE_VERSION = 1;
+export const TIMETABLE_VERSION = 2;
 
 export type Timetable = {
   /** Service day, YYYYMMDD. */
   date: number;
+  /** Id of the stop numbering (numbering.ts), 16 hex digits; must equal meta.numbering. */
+  numbering: string;
   /** Number of stops in the shared numbering (== meta.stops.length). */
   stopCount: number;
   /** Number of routes in the shared route table (== meta.routes.length). */
@@ -64,7 +68,7 @@ export type Timetable = {
   times: Uint16Array;
 };
 
-type ArrayField = Exclude<keyof Timetable, 'date' | 'stopCount' | 'routeCount'>;
+type ArrayField = Exclude<keyof Timetable, 'date' | 'numbering' | 'stopCount' | 'routeCount'>;
 type TypedArrayCtor =
   Float32ArrayConstructor | Uint32ArrayConstructor | Uint8ArrayConstructor | Uint16ArrayConstructor;
 
@@ -81,7 +85,8 @@ export const TIMETABLE_ARRAYS: readonly (readonly [ArrayField, TypedArrayCtor])[
   ['times', Uint16Array],
 ];
 
-const HEADER_WORDS = 5 + TIMETABLE_ARRAYS.length;
+const FIXED_WORDS = 7;
+const HEADER_WORDS = FIXED_WORDS + TIMETABLE_ARRAYS.length;
 const align4 = (n: number) => (n + 3) & ~3;
 
 export function patternCount(tt: Timetable): number {
@@ -122,9 +127,13 @@ export function encodeTimetable(tt: Timetable): Uint8Array {
   header[2] = tt.date;
   header[3] = tt.stopCount;
   header[4] = tt.routeCount;
+  if (!/^[0-9a-f]{16}$/.test(tt.numbering))
+    throw new Error(`timetable: bad numbering id "${tt.numbering}"`);
+  header[5] = parseInt(tt.numbering.slice(0, 8), 16);
+  header[6] = parseInt(tt.numbering.slice(8), 16);
   TIMETABLE_ARRAYS.forEach(([name], i) => {
     const arr = tt[name];
-    header[5 + i] = arr.length;
+    header[FIXED_WORDS + i] = arr.length;
     out.set(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength), offsets[i]);
   });
   return out;
@@ -148,7 +157,7 @@ export function decodeTimetable(bytes: Uint8Array): Timetable {
   let offset = HEADER_WORDS * 4;
   TIMETABLE_ARRAYS.forEach(([name, Ctor], i) => {
     offset = align4(offset);
-    const len = word(5 + i);
+    const len = word(FIXED_WORDS + i);
     if (offset + len * Ctor.BYTES_PER_ELEMENT > buf.byteLength)
       throw new Error(`timetable: truncated in ${name}`);
     arrays[name] = new Ctor(buf.buffer as ArrayBuffer, buf.byteOffset + offset, len);
@@ -156,6 +165,7 @@ export function decodeTimetable(bytes: Uint8Array): Timetable {
   });
   return {
     date: word(2),
+    numbering: word(5).toString(16).padStart(8, '0') + word(6).toString(16).padStart(8, '0'),
     stopCount: word(3),
     routeCount: word(4),
     ...(arrays as Pick<Timetable, ArrayField>),

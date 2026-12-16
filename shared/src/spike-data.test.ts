@@ -33,6 +33,7 @@ const dir =
   process.env.SPIKE_DATA_DIR ?? join(dirname(fileURLToPath(import.meta.url)), '../../.cache/out');
 const binPath = join(dir, '20261215.bin');
 const metaPath = join(dir, '20261215.meta.json');
+const SPIKE_NUMBERING = '0000000000000000';
 const present = existsSync(binPath) && existsSync(metaPath);
 
 type SpikeMeta = {
@@ -54,7 +55,15 @@ function decodeSpikeTimetable(bytes: Uint8Array, date: number, routeCount: numbe
     arrays[name] = new Ctor(buf.buffer, offset, len);
     offset += len * Ctor.BYTES_PER_ELEMENT;
   });
-  return { date, stopCount: header[1] ?? 0, routeCount, ...arrays } as Timetable;
+  // The spike numbered stops in order of first use and kept no stop_ids, so it has no real
+  // numbering id: use a placeholder.
+  return {
+    date,
+    numbering: SPIKE_NUMBERING,
+    stopCount: header[1] ?? 0,
+    routeCount,
+    ...arrays,
+  } as Timetable;
 }
 
 // What spike/run.ts printed for these places (DESIGN §7): earliest arrival leaving Azrieli at

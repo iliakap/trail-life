@@ -9,3 +9,4 @@ coverage/
 .vscode/
 *.swp
 .env
+.claude/worktrees/
