@@ -15,9 +15,18 @@
 //   (DESIGN §6.3) rather than taken from OSM; the UI must mark generated names. The MVP fallback
 //   for an unnamed relation is fallbackTrailName(): "שביל אדום #12" / "Red trail #12", made in
 //   both languages and both flagged as generated.
-// - An *access point* is a point on a piece with every stop within walking reach of it
-//   (MAX_ACCESS_WALK_M = 2 km walk = straight line × 1.3), nearest first, at most the nearest
-//   MAX_STOPS_PER_ACCESS. Any of them can be used to start or end a hike there.
+// - A closed *loop* (e.g. the Haifa Wadis Trail) is stored as a line that goes round once and
+//   then repeats its start (up to MAX_SECTION_M, distances and climbs continuing), so that
+//   sections can cross the point where the line happens to start. The *lap* ends at the first
+//   point after point 0 with exactly point 0's coordinates (pieceLapPoint()); the loop's length
+//   is distM[lap], not distM.at(-1) (pieceLengthM()). An access point on the repeated stretch
+//   is a *twin* of the one a lap earlier: the same place on the ground, with the same stops.
+// - An *access point* is a point on a piece with stops within walking reach of it
+//   (MAX_ACCESS_WALK_M = 2 km walk = straight line × 1.3), at most MAX_STOPS_PER_ACCESS of them.
+//   When more are in reach, the build keeps the nearest MAX_STOPS_PER_ACCESS / 2 (5) plus the
+//   5 best served of the rest (most departures over the build's days), so a busy road or
+//   station a little further away isn't crowded out by quiet stops next to the trail. The kept
+//   stops are stored nearest first. Any of them can be used to start or end a hike there.
 // - A *section* is a directed hike along one piece from one access point to another (both on the
 //   same piece). Both directions are stored as separate sections because the climb differs.
 //   Direction is implied: forward along the piece when from.point < to.point. A section stores
@@ -63,7 +72,7 @@ const COORD_SCALE = 1e5;
 export const TRAIL_SAMPLE_STEP_M = 50;
 /** Farthest walk between a stop and its access point, meters (walking distance, i.e. ×1.3). */
 export const MAX_ACCESS_WALK_M = 2000;
-/** Most stops kept per access point (the nearest ones). */
+/** Most stops kept per access point (the nearest half plus the best served; see Model above). */
 export const MAX_STOPS_PER_ACCESS = 10;
 /** Section trail length range, meters. */
 export const MIN_SECTION_M = 3000;
@@ -144,7 +153,10 @@ export type AccessPoint = {
   piece: number;
   /** Index into that piece's points. */
   point: number;
-  /** Non-empty, sorted by walkM ascending, at most MAX_STOPS_PER_ACCESS. */
+  /**
+   * Non-empty, sorted by walkM ascending, at most MAX_STOPS_PER_ACCESS (the nearest half plus
+   * the best served of the rest; see Model above).
+   */
   stops: AccessStop[];
 };
 
@@ -399,6 +411,25 @@ export function checkTrails(trails: Trails, maxProblems = 20, toleranceM = 2): s
       add(`section ${String(i)}: natureShare out of 0..1`);
   });
   return problems;
+}
+
+/**
+ * For a closed loop (see Model above): the index of the point where the first lap ends, the
+ * first point after point 0 with exactly point 0's coordinates. -1 when the piece isn't a loop.
+ */
+export function pieceLapPoint(piece: TrailPiece): number {
+  const { lat, lon } = piece.points;
+  const lat0 = lat[0];
+  const lon0 = lon[0];
+  for (let i = 1; i < lat.length; i++) if (lat[i] === lat0 && lon[i] === lon0) return i;
+  return -1;
+}
+
+/** The piece's length on the ground, meters: one lap for a loop, else the whole line. */
+export function pieceLengthM(piece: TrailPiece): number {
+  const { distM } = piece.points;
+  const lap = pieceLapPoint(piece);
+  return (lap > 0 ? distM[lap] : distM[distM.length - 1]) ?? 0;
 }
 
 export type SectionTiming = {

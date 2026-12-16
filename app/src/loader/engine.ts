@@ -11,6 +11,8 @@ import {
   FormatError,
   gunzip,
   patternCount,
+  prepareTrails,
+  searchHikes,
   sha256Hex,
   tripCount,
   type DataFile,
@@ -18,6 +20,7 @@ import {
   type Meta,
   type Timetable,
   type TimetableIndex,
+  type PreparedTrails,
   type Trails,
 } from '@trail-transit/shared';
 import type {
@@ -86,6 +89,8 @@ export class DataEngine {
   readonly #fetch: typeof fetch;
   #meta: Meta | undefined;
   #trails: Trails | undefined;
+  /** The trails as typed arrays for the search, made once when they load. */
+  #prepared: PreparedTrails | undefined;
   #index: TimetableIndex | undefined;
   #date: string | undefined;
 
@@ -95,7 +100,7 @@ export class DataEngine {
     this.#fetch = opts.fetch ?? ((input, init) => fetch(input, init));
   }
 
-  /** The loaded index. Step 5 uses this inside the worker. */
+  /** The loaded data (inside the worker). */
   get state(): { meta: Meta; trails: Trails | undefined; index: TimetableIndex; date: string } {
     if (!this.#meta || !this.#index || !this.#date) throw new LoadError('unknown', 'No day loaded');
     return { meta: this.#meta, trails: this.#trails, index: this.#index, date: this.#date };
@@ -187,6 +192,15 @@ export class DataEngine {
       timings.check += now() - t;
       this.#meta = parsedMeta;
       this.#trails = parsedTrails;
+      this.#prepared = prepareTrails(
+        parsedTrails ?? {
+          numbering: parsedMeta.numbering,
+          stopCount: parsedMeta.stops.length,
+          pieces: [],
+          accessPoints: [],
+          sections: [],
+        },
+      );
     }
     const meta = this.#meta;
     const trails = this.#trails;
@@ -227,12 +241,13 @@ export class DataEngine {
     };
   }
 
-  /** Step 5 implements this (RAPTOR forward + backward, then checking every section). */
+  /** Run a search on the loaded day (shared searchHikes: RAPTOR both ways, every section). */
   search(params: SearchParams): SearchResult {
-    const t0 = now();
     if (this.#date !== params.date)
       throw new LoadError('unknown', `Day ${params.date} is not loaded`);
-    return { hits: [], elapsedMs: now() - t0 };
+    const { meta, index } = this.state;
+    if (!this.#prepared) throw new LoadError('unknown', 'No trails loaded');
+    return searchHikes({ meta, index, trails: this.#prepared }, params);
   }
 }
 

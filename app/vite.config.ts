@@ -15,7 +15,16 @@ function serveData(dir: string): Plugin {
     name: 'trail-transit-data',
     configureServer(server) {
       server.middlewares.use('/data', (req, res, next) => {
-        const rel = decodeURIComponent((req.url ?? '/').split('?')[0] ?? '/');
+        let rel: string;
+        try {
+          rel = decodeURIComponent((req.url ?? '/').split('?')[0] ?? '/');
+        } catch {
+          // A malformed escape such as "%E0%A4%A": URIError.
+          res.statusCode = 400;
+          res.setHeader('Content-Type', 'text/plain');
+          res.end('Bad request: malformed URL');
+          return;
+        }
         const file = normalize(join(root, rel));
         if (!file.startsWith(root + sep)) {
           next();

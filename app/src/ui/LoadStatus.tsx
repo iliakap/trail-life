@@ -15,6 +15,7 @@ const errorKey = {
   hash: 'error.hash',
   format: 'error.format',
   consistency: 'error.consistency',
+  cancelled: 'error.cancelled',
   unknown: 'error.unknown',
 } as const satisfies Record<WorkerErrorInfo['kind'], MessageKey>;
 

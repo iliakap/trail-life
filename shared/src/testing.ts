@@ -28,7 +28,16 @@ import {
 } from './manifest.ts';
 import { encodeMeta, META_VERSION, type Meta } from './meta.ts';
 import { compareStopIds, stopNumberingId } from './numbering.ts';
-import { dateNumberToIso } from './time.ts';
+import { DEFAULT_MAX_RIDES, DEFAULT_TRANSFER_MINUTES } from './raptor.ts';
+import {
+  LAST_BUS_WARNING_MINUTES,
+  type SearchHit,
+  type SearchLeg,
+  type SearchParams,
+  type SearchPlace,
+  type SearchRideLeg,
+} from './search.ts';
+import { dateNumberToIso, weekdayOf } from './time.ts';
 import { encodeTimetable } from './timetable.ts';
 import {
   encodeTrails,
@@ -405,4 +414,150 @@ export async function sampleDataset(): Promise<SampleDataset> {
   };
   files.set(MANIFEST_FILE_NAME, encodeManifest(manifest));
   return { manifest, meta, trails, days: days.map((d) => d.tt), files };
+}
+
+const EPS = 1e-6;
+
+/**
+ * Problems with a search result's itinerary (empty when fine): the legs hang together
+ * (home → walk → ride(s) → walk to the trail → hike → walk to the stop → ride(s) → walk home),
+ * times only go forward, changes take `transferMinutes`, the hit's own figures agree with its
+ * legs, and it meets the search's inputs (`homeBy` is the result's homeBy).
+ */
+export function itineraryProblems(
+  hit: SearchHit,
+  params: SearchParams,
+  homeBy: number,
+  transferMinutes = DEFAULT_TRANSFER_MINUTES,
+): string[] {
+  const problems: string[] = [];
+  const check = (ok: boolean, msg: string) => {
+    if (!ok) problems.push(msg);
+  };
+  const near = (a: number, b: number) => Math.abs(a - b) < EPS;
+  const placeOf = (p: SearchPlace) => (p.kind === 'stop' ? `stop ${String(p.stop)}` : p.kind);
+  const from = (l: SearchLeg) =>
+    l.kind === 'ride' ? `stop ${String(l.from.stop)}` : placeOf(l.from);
+  const to = (l: SearchLeg) => (l.kind === 'ride' ? `stop ${String(l.to.stop)}` : placeOf(l.to));
+
+  const walkLegs = (legs: SearchLeg[], what: string, start: string, end: string) => {
+    check(legs.length >= 2, `${what}: fewer than 2 legs`);
+    check(
+      legs[0]?.kind === 'walk' && from(legs[0]) === start,
+      `${what}: doesn't start at ${start}`,
+    );
+    const last = legs.at(-1);
+    check(last?.kind === 'walk' && to(last) === end, `${what}: doesn't end at ${end}`);
+    let rides = 0;
+    let lastRide: SearchRideLeg | undefined;
+    let walked = 0;
+    legs.forEach((l, i) => {
+      check(l.arrival + EPS >= l.departure, `${what} leg ${String(i)}: arrives before it leaves`);
+      if (l.kind === 'walk') {
+        check(near(l.arrival - l.departure, l.minutes), `${what} leg ${String(i)}: walk time`);
+        walked += l.minutes;
+      } else {
+        check(l.stopCount >= 1, `${what} leg ${String(i)}: rides no stops`);
+        if (lastRide)
+          check(
+            l.departure + EPS >= lastRide.arrival + walked + transferMinutes,
+            `${what} leg ${String(i)}: change shorter than walk + ${String(transferMinutes)} min`,
+          );
+        lastRide = l;
+        walked = 0;
+        rides++;
+      }
+      const prev = legs[i - 1];
+      if (prev) {
+        check(
+          l.departure + EPS >= prev.arrival,
+          `${what} leg ${String(i)}: leaves before it gets there`,
+        );
+        check(
+          from(l) === to(prev),
+          `${what} leg ${String(i)}: starts away from where leg ${String(i - 1)} ends`,
+        );
+      }
+    });
+    check(rides <= DEFAULT_MAX_RIDES, `${what}: more than ${String(DEFAULT_MAX_RIDES)} rides`);
+    return rides;
+  };
+
+  const start = `stop ${String(hit.startStop.stop)}`;
+  const end = `stop ${String(hit.endStop.stop)}`;
+  const out = hit.legsOut;
+  const back = hit.legsBack;
+  const ridesOut = walkLegs(out, 'out', 'origin', 'trail');
+  const ridesBack = walkLegs(back, 'back', 'trail', 'origin');
+  check(ridesOut === hit.ridesOut && ridesBack === hit.ridesBack, 'ride counts disagree');
+  check(
+    out.flatMap((l) => (l.kind === 'ride' ? [l.line] : [])).join() === hit.linesOut.join() &&
+      back.flatMap((l) => (l.kind === 'ride' ? [l.line] : [])).join() === hit.linesBack.join(),
+    'lines disagree with the legs',
+  );
+  // Out.
+  const o0 = out[0];
+  const oLast = out.at(-1);
+  check(near(o0?.departure ?? NaN, hit.leaveHome), 'leaveHome is not the first departure');
+  check(hit.leaveHome + EPS >= params.earliestDeparture, 'leaves before the earliest departure');
+  check(
+    oLast !== undefined && from(oLast) === start,
+    'the walk to the trail is not from the start stop',
+  );
+  check(
+    near(oLast?.departure ?? NaN, hit.arriveStart),
+    'arriveStart is not when the walk to the trail starts',
+  );
+  check(
+    near(oLast?.arrival ?? NaN, hit.trailStart),
+    'trailStart is not the end of the walk to the trail',
+  );
+  check(hit.travelOutMinutes <= params.maxTransportMinutes + EPS, 'over the transport limit out');
+  check(near(hit.travelOutMinutes, hit.arriveStart - hit.leaveHome), 'travelOutMinutes');
+  // The hike.
+  check(
+    near(hit.hikeMinutes, hit.walkToTrailMinutes + hit.trailMinutes + hit.walkFromTrailMinutes),
+    'hikeMinutes is not walks + trail',
+  );
+  check(
+    hit.hikeMinutes >= params.hikeMinutes.min - EPS &&
+      hit.hikeMinutes <= params.hikeMinutes.max + EPS,
+    'hike outside the range',
+  );
+  check(
+    near(hit.arriveEnd, hit.arriveStart + hit.hikeMinutes),
+    'arriveEnd is not arriveStart + hike',
+  );
+  // Back.
+  const b0 = back[0];
+  const bLast = back.at(-1);
+  check(b0 !== undefined && to(b0) === end, 'the walk from the trail is not to the end stop');
+  check(
+    near(b0?.arrival ?? NaN, hit.arriveEnd),
+    'arriveEnd is not the end of the walk from the trail',
+  );
+  check(
+    near(hit.margin, hit.lastRideHome - hit.arriveEnd),
+    'margin is not lastRideHome − arriveEnd',
+  );
+  check(hit.margin >= -EPS, 'negative margin');
+  check(hit.lastBusWarning === hit.margin < LAST_BUS_WARNING_MINUTES, 'lastBusWarning');
+  // The leg after the walk from the trail leaves the end stop: a ride, or a walk to another
+  // stop to catch one.
+  if (ridesBack > 0)
+    check(
+      near(back[1]?.departure ?? NaN, hit.lastRideHome),
+      'lastRideHome is not when the journey home leaves the end stop',
+    );
+  else
+    check(hit.lastRideHome + EPS >= hit.arriveEnd, 'no ride back and lastRideHome before arriving');
+  check(near(bLast?.arrival ?? NaN, hit.homeArrival), 'homeArrival is not the last arrival');
+  check(hit.homeArrival <= homeBy + EPS, 'home after the home-by time');
+  check(hit.travelBackMinutes <= params.maxTransportMinutes + EPS, 'over the transport limit back');
+  check(
+    near(hit.travelBackMinutes, hit.homeArrival - hit.lastRideHome) || ridesBack === 0,
+    'travelBackMinutes',
+  );
+  check(hit.isFriday === (weekdayOf(params.date) === 5), 'isFriday');
+  return problems;
 }

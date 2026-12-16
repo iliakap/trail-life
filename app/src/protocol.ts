@@ -1,7 +1,7 @@
 // The message API between the main thread and the data worker (plain postMessage with
 // discriminated unions). Only small values cross the thread boundary: the timetable index
 // (Maps, typed arrays) stays in the worker. Step 5 (search) builds on this file.
-import type { Manifest } from '@trail-transit/shared';
+import type { Manifest, SearchParams, SearchResult } from '@trail-transit/shared';
 
 /** Why a load failed; the UI shows a different hint for each. */
 export type ErrorKind =
@@ -13,6 +13,8 @@ export type ErrorKind =
   | 'format'
   /** Files from different builds: checkDataset() reported a numbering or count mismatch. */
   | 'consistency'
+  /** A newer request of the same type came in first, so this one was skipped. Not shown. */
+  | 'cancelled'
   | 'unknown';
 
 export type LoadStage = 'meta' | 'trails' | 'day' | 'check' | 'index';
@@ -56,34 +58,27 @@ export type LoadSummary = {
   timings: LoadTimings;
 };
 
-/** Step 5 search inputs (DESIGN §1, §6.1). Times are minutes after midnight of `date`. */
-export type SearchParams = {
-  /** ISO service day, one of the manifest's days. */
-  date: string;
-  origin: { lat: number; lon: number };
-  /** Earliest time you can leave. */
-  earliestDeparture: number;
-  /** Most transport time each way, minutes. */
-  maxTransportMinutes: number;
-  /** Allowed hiking time (Naismith estimate), minutes. */
-  hikeMinutes: { min: number; max: number };
-};
-
-/** One hike found by a search. Placeholder: step 5 adds the journey and ranking fields. */
-export type SearchHit = {
-  /** Index into trails.sections. */
-  section: number;
-};
-
-export type SearchResult = {
-  hits: SearchHit[];
-  /** Worker time spent, ms. */
-  elapsedMs: number;
-};
+// Search inputs and results: defined in shared/search.ts (the pure search, also run in Node).
+// Results are plain data: names are resolved in the worker, so meta never crosses threads.
+export type {
+  SearchHit,
+  SearchLeg,
+  SearchParams,
+  SearchPlace,
+  SearchResult,
+  SearchRideLeg,
+  SearchStop,
+  SearchTimings,
+  SearchWalkLeg,
+} from '@trail-transit/shared';
 
 export type WorkerErrorInfo = { kind: ErrorKind; message: string };
 
-/** Main thread -> worker. `id` pairs a request with its replies. */
+/**
+ * Main thread -> worker. `id` pairs a request with its replies. Ids increase; a load or search
+ * still queued when a newer one of the same type arrives is answered with a 'cancelled' error
+ * instead of being run (a superseded date switch is never downloaded).
+ */
 export type WorkerRequest =
   /** Must be the first message. The worker resolves every file path against `manifestUrl`. */
   | { type: 'init'; manifestUrl: string; manifest: Manifest; verifyHashes: boolean }

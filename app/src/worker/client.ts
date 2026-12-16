@@ -20,16 +20,28 @@ export class WorkerError extends Error {
   }
 }
 
+/** True for the rejection of a request a newer one replaced; callers just ignore it. */
+export function isCancelled(e: unknown): boolean {
+  return e instanceof WorkerError && e.info.kind === 'cancelled';
+}
+
 export type DataClient = {
-  /** Load (or switch to) a day. The first call also loads meta and trails. */
+  /**
+   * Load (or switch to) a day. The first call also loads meta and trails. Rejects with a
+   * 'cancelled' WorkerError when a newer load() replaces it before it starts.
+   */
   load(date: string, onProgress?: (p: LoadProgress) => void): Promise<LoadSummary>;
-  /** Step 5: run a search in the worker. */
+  /**
+   * Run a search in the worker. Rejects with a 'cancelled' WorkerError when a newer search()
+   * replaces it before it starts.
+   */
   search(params: SearchParams): Promise<SearchResult>;
   dispose(): void;
 };
 
 type Pending = {
   resolve: (r: WorkerResponse) => void;
+  reject: (e: WorkerError) => void;
   onProgress: ((p: LoadProgress) => void) | undefined;
 };
 
@@ -42,7 +54,21 @@ export function createDataClient(
   const worker = new Worker(new URL('./data.worker.ts', import.meta.url), { type: 'module' });
   const pending = new Map<number, Pending>();
   let nextId = 1;
+  // Set once the worker has failed: every request, pending or new, rejects with it.
+  let broken: WorkerError | undefined;
 
+  const fail = (message: string, kind: WorkerErrorInfo['kind'] = 'unknown') => {
+    broken ??= new WorkerError({ kind, message });
+    for (const p of pending.values()) p.reject(broken);
+    pending.clear();
+  };
+  worker.onerror = (ev: ErrorEvent) => {
+    ev.preventDefault();
+    fail(`The data worker failed: ${ev.message || 'unknown error'}`);
+  };
+  worker.onmessageerror = () => {
+    fail('The data worker sent a message that could not be read');
+  };
   worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
     const msg = ev.data;
     const p = pending.get(msg.id);
@@ -64,30 +90,33 @@ export function createDataClient(
     onProgress?: (p: LoadProgress) => void,
   ): Promise<WorkerResponse> {
     const id = nextId++;
-    return new Promise((resolve) => {
-      pending.set(id, { resolve, onProgress });
+    return new Promise((resolve, reject) => {
+      if (broken) {
+        reject(broken);
+        return;
+      }
+      pending.set(id, { resolve, reject, onProgress });
       send(make(id));
     });
   }
+
+  const unexpected = (r: WorkerResponse) =>
+    new WorkerError(r.type === 'error' ? r.error : { kind: 'unknown', message: 'bad reply' });
 
   return {
     async load(date, onProgress) {
       const r = await request((id) => ({ type: 'load', id, date }), onProgress);
       if (r.type === 'loaded') return r.summary;
-      throw new WorkerError(
-        r.type === 'error' ? r.error : { kind: 'unknown', message: 'bad reply' },
-      );
+      throw unexpected(r);
     },
     async search(params) {
       const r = await request((id) => ({ type: 'search', id, params }));
       if (r.type === 'searchResult') return r.result;
-      throw new WorkerError(
-        r.type === 'error' ? r.error : { kind: 'unknown', message: 'bad reply' },
-      );
+      throw unexpected(r);
     },
     dispose() {
       worker.terminate();
-      pending.clear();
+      fail('The data worker was stopped', 'cancelled');
     },
   };
 }

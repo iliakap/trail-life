@@ -6,10 +6,20 @@ import type { WorkerRequest, WorkerResponse } from '../protocol.ts';
 let engine: DataEngine | undefined;
 // Requests run one at a time, in order, so a date switch never races a running load.
 let queue: Promise<void> = Promise.resolve();
+// The newest load and search received. A queued request older than these is skipped (answered
+// 'cancelled'), so a superseded date switch isn't downloaded and stale searches aren't run.
+let newestLoad = 0;
+let newestSearch = 0;
 
 const post = (r: WorkerResponse) => {
   self.postMessage(r);
 };
+
+function superseded(req: WorkerRequest): boolean {
+  if (req.type === 'load') return req.id < newestLoad;
+  if (req.type === 'search') return req.id < newestSearch;
+  return false;
+}
 
 async function handle(req: WorkerRequest): Promise<void> {
   if (req.type === 'init') {
@@ -17,6 +27,14 @@ async function handle(req: WorkerRequest): Promise<void> {
       manifestUrl: req.manifestUrl,
       manifest: req.manifest,
       verifyHashes: req.verifyHashes,
+    });
+    return;
+  }
+  if (superseded(req)) {
+    post({
+      type: 'error',
+      id: req.id,
+      error: { kind: 'cancelled', message: `${req.type} ${String(req.id)} superseded` },
     });
     return;
   }
@@ -36,5 +54,8 @@ async function handle(req: WorkerRequest): Promise<void> {
 }
 
 self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
-  queue = queue.then(() => handle(ev.data));
+  const req = ev.data;
+  if (req.type === 'load') newestLoad = Math.max(newestLoad, req.id);
+  if (req.type === 'search') newestSearch = Math.max(newestSearch, req.id);
+  queue = queue.then(() => handle(req));
 };

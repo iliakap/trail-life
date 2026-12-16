@@ -1,4 +1,11 @@
-import { encodeManifest, type Manifest } from '@trail-transit/shared';
+import {
+  buildIndex,
+  encodeManifest,
+  prepareTrails,
+  searchHikes,
+  type Manifest,
+  type SearchResult,
+} from '@trail-transit/shared';
 import { sampleDataset } from '@trail-transit/shared/testing';
 import { describe, expect, it } from 'vitest';
 import type { LoadProgress } from '../protocol.ts';
@@ -84,20 +91,36 @@ describe('DataEngine.load', () => {
     await expect(engine.load('2026-12-16', noProgress)).rejects.toMatchObject({ kind: 'unknown' });
   });
 
-  it('search is a stub returning no hits', async () => {
-    const { engine } = await setup();
+  it('searches the loaded day exactly like the pure search in Node', async () => {
+    const { sample, engine } = await setup();
     await engine.load('2026-12-15', noProgress);
     const params = {
       date: '2026-12-15',
-      origin: { lat: 32.07, lon: 34.79 },
+      origin: { lat: 32.0745, lon: 34.7918 },
       earliestDeparture: 480,
-      maxTransportMinutes: 120,
-      hikeMinutes: { min: 180, max: 360 },
+      maxTransportMinutes: 180,
+      hikeMinutes: { min: 30, max: 600 },
     };
-    expect(engine.search(params).hits).toEqual([]);
+    const viaEngine = engine.search(params);
+    const day = sample.days[0];
+    if (!day) throw new Error('no day');
+    const pure = searchHikes(
+      { meta: sample.meta, trails: prepareTrails(sample.trails), index: buildIndex(day) },
+      params,
+    );
+    expect(viaEngine.hits.length).toBeGreaterThan(0);
+    expect(withoutTimings(viaEngine)).toEqual(withoutTimings(pure));
+    // What the worker posts survives structured cloning unchanged.
+    expect(structuredClone(viaEngine)).toEqual(viaEngine);
     expect(() => engine.search({ ...params, date: '2026-12-18' })).toThrow(LoadError);
   });
 });
+
+/** A search result without its run times, which differ from run to run. */
+function withoutTimings(r: SearchResult): SearchResult {
+  const timings = { raptor: 0, choose: 0, sections: 0, results: 0, total: 0 };
+  return { ...r, elapsedMs: 0, timings };
+}
 
 describe('DataEngine errors', () => {
   it('network: a file the manifest lists is missing', async () => {

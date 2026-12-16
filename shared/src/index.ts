@@ -14,3 +14,4 @@ export * from './manifest.ts';
 export * from './trails.ts';
 export * from './numbering.ts';
 export * from './dataset.ts';
+export * from './search.ts';

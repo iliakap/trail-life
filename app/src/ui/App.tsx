@@ -1,22 +1,25 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Manifest } from '@trail-transit/shared';
 import { fetchManifest } from '../loader/engine.ts';
 import { t } from '../i18n.ts';
-import type { ErrorKind, LoadProgress, LoadSummary, WorkerErrorInfo } from '../protocol.ts';
-import { createDataClient, WorkerError, type DataClient } from '../worker/client.ts';
+import type {
+  ErrorKind,
+  LoadProgress,
+  LoadSummary,
+  SearchParams,
+  SearchResult,
+  WorkerErrorInfo,
+} from '../protocol.ts';
+import { createDataClient, isCancelled, WorkerError, type DataClient } from '../worker/client.ts';
 import { Footer } from './Footer.tsx';
+import { parseClock } from './format.ts';
 import { LoadStatus, type LoadState } from './LoadStatus.tsx';
+import { Results } from './Results.tsx';
+import { DEFAULT_FORM, SearchForm, type FormValues, type Origin } from './SearchForm.tsx';
 import { Summary } from './Summary.tsx';
 
 /** `data/manifest.json` next to the page (dev: served from the data folder, see vite.config.ts). */
 const MANIFEST_URL = new URL('data/manifest.json', document.baseURI).href;
-
-const weekday = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'UTC' });
-
-/** "Tue 2026-12-15" */
-export function dateLabel(iso: string): string {
-  return `${weekday.format(new Date(`${iso}T00:00:00Z`))} ${iso}`;
-}
 
 /** Today if the build covers it, else the first available day. */
 function defaultDate(manifest: Manifest): string {
@@ -36,12 +39,23 @@ type ManifestState =
   | { status: 'error'; error: WorkerErrorInfo }
   | { status: 'ready'; manifest: Manifest };
 
+type SearchState =
+  | { status: 'idle' }
+  | { status: 'running' }
+  | { status: 'done'; result: SearchResult }
+  | { status: 'error'; error: WorkerErrorInfo };
+
 export function App() {
   const [attempt, setAttempt] = useState(0);
   const [mstate, setMstate] = useState<ManifestState>({ status: 'loading' });
   const [client, setClient] = useState<DataClient>();
   const [date, setDate] = useState('');
   const [load, setLoad] = useState<LoadState>({ status: 'idle' });
+  const [form, setForm] = useState<FormValues>(DEFAULT_FORM);
+  const [origin, setOrigin] = useState<Origin>();
+  const [search, setSearch] = useState<SearchState>({ status: 'idle' });
+  // Only the newest search's answer is shown.
+  const searchSeq = useRef(0);
 
   // 1. The manifest, on the main thread; then start the worker.
   useEffect(() => {
@@ -72,6 +86,7 @@ export function App() {
     let cancelled = false;
     const progress = new Map<string, LoadProgress>();
     setLoad({ status: 'loading', progress: [] });
+    setSearch({ status: 'idle' });
     client
       .load(date, (p) => {
         if (cancelled) return;
@@ -82,12 +97,45 @@ export function App() {
         if (!cancelled) setLoad({ status: 'loaded', summary });
       })
       .catch((e: unknown) => {
-        if (!cancelled) setLoad({ status: 'error', error: toError(e) });
+        if (!cancelled && !isCancelled(e)) setLoad({ status: 'error', error: toError(e) });
       });
     return () => {
       cancelled = true;
     };
   }, [client, date, attempt]);
+
+  const departure = parseClock(form.departure);
+  const canSearch =
+    client !== undefined &&
+    load.status === 'loaded' &&
+    origin !== undefined &&
+    departure !== undefined;
+
+  const runSearch = () => {
+    if (!client || !origin || departure === undefined) return;
+    const params: SearchParams = {
+      date,
+      origin: { lat: origin.lat, lon: origin.lon },
+      earliestDeparture: departure,
+      maxTransportMinutes: form.transportMinutes,
+      hikeMinutes: { min: form.hikeMin, max: form.hikeMax },
+      ...(form.homeBy === null ? {} : { homeBy: form.homeBy }),
+    };
+    const seq = ++searchSeq.current;
+    setSearch({ status: 'running' });
+    client
+      .search(params)
+      .then((result) => {
+        if (seq !== searchSeq.current) return;
+        setSearch({ status: 'done', result });
+        if (import.meta.env.DEV)
+          Object.assign(window, { __trailTransitSearch: { params, result } });
+      })
+      .catch((e: unknown) => {
+        if (seq !== searchSeq.current || isCancelled(e)) return;
+        setSearch({ status: 'error', error: toError(e) });
+      });
+  };
 
   const manifest = mstate.status === 'ready' ? mstate.manifest : undefined;
   return (
@@ -98,21 +146,18 @@ export function App() {
       </header>
       <main className="main">
         {manifest && (
-          <label className="field">
-            <span>{t('date.label')}</span>
-            <select
-              value={date}
-              onChange={(e) => {
-                setDate(e.target.value);
-              }}
-            >
-              {manifest.days.map((d) => (
-                <option key={d.date} value={d.date}>
-                  {dateLabel(d.date)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SearchForm
+            manifest={manifest}
+            date={date}
+            onDate={setDate}
+            values={form}
+            onValues={setForm}
+            origin={origin}
+            onOrigin={setOrigin}
+            canSearch={canSearch}
+            searching={search.status === 'running'}
+            onSearch={runSearch}
+          />
         )}
         <LoadStatus
           manifest={mstate}
@@ -122,7 +167,18 @@ export function App() {
             setAttempt((n) => n + 1);
           }}
         />
-        {load.status === 'loaded' && <Summary summary={load.summary} />}
+        {search.status === 'error' && (
+          <p className="box error" role="alert">
+            {t('error.search', { message: search.error.message })}
+          </p>
+        )}
+        {search.status === 'done' && <Results result={search.result} />}
+        {load.status === 'loaded' && (
+          <details>
+            <summary>{t('summary.title')}</summary>
+            <Summary summary={load.summary} />
+          </details>
+        )}
       </main>
       <Footer manifest={manifest} />
     </div>
