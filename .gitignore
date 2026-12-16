@@ -1,0 +1,11 @@
+node_modules/
+.cache/
+dist/
+data/
+coverage/
+*.tsbuildinfo
+.DS_Store
+.idea/
+.vscode/
+*.swp
+.env

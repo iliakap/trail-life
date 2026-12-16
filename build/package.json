@@ -1,0 +1,13 @@
+{
+  "name": "@trail-transit/build",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@trail-transit/shared": "workspace:*"
+  }
+}

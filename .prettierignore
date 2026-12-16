@@ -1,0 +1,6 @@
+spike/
+.cache/
+dist/
+data/
+coverage/
+pnpm-lock.yaml
