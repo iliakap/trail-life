@@ -13,6 +13,7 @@ import {
   weekdayOf,
   type Manifest,
   type SearchContext,
+  type SearchHit,
   type SearchParams,
   type SearchResult,
 } from '@trail-transit/shared';
@@ -67,6 +68,20 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
 
   /** Every result and every other option: the itinerary hangs together. */
   const expectSound = (r: SearchResult, params: SearchParams) => {
+    // The score is that of the journeys shown (travel minutes on the card), and ranks the hits.
+    const desired = (params.hikeMinutes.min + params.hikeMinutes.max) / 2;
+    const scoreOf = (h: SearchHit) =>
+      h.score /
+      (Math.min(1, h.hikeMinutes / desired) *
+        (h.hikeMinutes / (h.hikeMinutes + h.travelOutMinutes + h.travelBackMinutes)));
+    for (const h of r.hits) {
+      expect(scoreOf(h), h.name).toBeGreaterThan(0);
+      expect(scoreOf(h), h.name).toBeLessThanOrEqual(1 + 1e-9); // the nature factor, <= 1
+      const others = h.otherOptions.map((o) => o.score);
+      expect(others).toEqual([...others].sort((a, b) => b - a));
+    }
+    const scores = r.hits.map((h) => h.score);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
     for (const h of r.hits) {
       expect(itineraryProblems(h, params, r.homeBy), h.name).toEqual([]);
       for (const o of h.otherOptions) {

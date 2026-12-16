@@ -273,7 +273,7 @@ export type SearchHit = {
   /** Transport minutes: arriveStart − leaveHome; homeArrival − lastRideHome (ridesBack = 0: the walk). */
   travelOutMinutes: number;
   travelBackMinutes: number;
-  /** nature × min(1, hike / desired) × hike / (hike + travel out + travel back) (header). */
+  /** The score (header) of the journeys shown: from travelOutMinutes and travelBackMinutes. */
   score: number;
   /**
    * Share of the section's trail with dense stops nearby (≈ built-up land), 0..1: the
@@ -1153,14 +1153,19 @@ export function searchHikes(
       fi: scan.fromIdx[i]!,
       ti: scan.toIdx[i]!,
       hikeMinutes: scan.hike[i]!,
-      score: scan.score[i]!,
+      desired: (range.min + range.max) / 2,
       isFriday,
     });
-  const hits = shown.map((g, r) => {
-    const hit = hitFor(trailBest[g]!);
-    hit.otherOptions = others[r]!.map(hitFor);
-    return hit;
-  });
+  // The scan ranked by the fastest journeys; the hits carry the score of the journeys shown
+  // (buildHit), so re-sort by it. Array.sort is stable: ties keep the scan's order.
+  const byScore = (a: SearchHit, b: SearchHit) => b.score - a.score;
+  const hits = shown
+    .map((g, r) => {
+      const hit = hitFor(trailBest[g]!);
+      hit.otherOptions = others[r]!.map(hitFor).sort(byScore);
+      return hit;
+    })
+    .sort(byScore);
   timings.results = now() - t;
 
   const result: SearchResult = {
@@ -1380,7 +1385,8 @@ type HitInput = {
   fi: number;
   ti: number;
   hikeMinutes: number;
-  score: number;
+  /** The middle of the hiking range (sectionScore's `desired`). */
+  desired: number;
   isFriday: boolean;
 };
 
@@ -1572,7 +1578,15 @@ function buildHit(x: HitInput): SearchHit {
     margin,
     travelOutMinutes: arriveStart - leaveHome,
     travelBackMinutes: backLegs.length > 0 ? homeArrival - lastRideHome : x.originWalk[lastStop]!,
-    score: x.score,
+    // From the journeys shown (the fewer-rides swap and tightening can change the travel time
+    // the scan scored), so the ranking and the travel minutes on the card agree.
+    score: sectionScore(
+      prep.secNature[x.section]!,
+      x.hikeMinutes,
+      x.desired,
+      arriveStart - leaveHome,
+      backLegs.length > 0 ? homeArrival - lastRideHome : x.originWalk[lastStop]!,
+    ),
     builtUpShare: prep.secBuiltUp[x.section]!,
     ridesOut: outLegs.filter((l) => l.kind === 'ride').length,
     ridesBack: backLegs.filter((l) => l.kind === 'ride').length,
