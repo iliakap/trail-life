@@ -2,7 +2,9 @@ import eslint from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['spike/**', '.cache/**', '**/dist/**', '**/data/**', '**/coverage/**'] },
+  {
+    ignores: ['spike/**', '.cache/**', '.claude/**', '**/dist/**', '**/data/**', '**/coverage/**'],
+  },
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {

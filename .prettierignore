@@ -1,5 +1,6 @@
 spike/
 .cache/
+.claude/
 dist/
 data/
 coverage/
