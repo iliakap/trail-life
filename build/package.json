@@ -6,9 +6,11 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "build:data": "node src/main.ts",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "trails": "node src/trails/cli.ts"
   },
   "dependencies": {
-    "@trail-transit/shared": "workspace:*"
+    "@trail-transit/shared": "workspace:*",
+    "osm-pbf-parser-node": "^1.1.4"
   }
 }
