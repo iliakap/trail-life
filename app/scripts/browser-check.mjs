@@ -238,6 +238,22 @@ if (fridayDate) {
   await page.screenshot({ path: `${OUT}/friday-360.png` });
 }
 
+const saturdayDate = days.find((d) => new Date(`${d}T00:00:00Z`).getUTCDay() === 6);
+if (saturdayDate) {
+  await page.select('select[name=date]', saturdayDate);
+  await waitLoaded(page, saturdayDate);
+  await runSearch(`Tel Aviv, Saturday ${saturdayDate}`, 2);
+  const caution = await page.$$eval('.hit-warn', (es) => es.map((e) => e.innerText));
+  log(`[saturday] cautions: ${JSON.stringify(caution)}`);
+  await page.evaluate(() => {
+    const w = [...document.querySelectorAll('.hit-warn')].find((e) =>
+      /Check this runs/.test(e.textContent ?? ''),
+    );
+    w?.scrollIntoView({ block: 'center' });
+  });
+  await page.screenshot({ path: `${OUT}/saturday-360.png` });
+}
+
 // 6. searchHikes on the page's main thread, CPU x1 and x4 (a mid-range phone, roughly).
 {
   const p2 = await browser.newPage();
