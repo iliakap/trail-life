@@ -7,6 +7,7 @@ import {
   chooseJourneys,
   dayEnd,
   forward,
+  MIN_NATURE_SHARE,
   searchHikes,
   stopsNear,
   scanSections,
@@ -107,8 +108,12 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
       expectSound(r, params);
       expect(r.hits.some((h) => h.otherOptions.length > 0)).toBe(true);
       expect(new Set(r.hits.map((h) => h.relationId)).size).toBe(r.hits.length);
-      // The temporary nature proxy keeps mostly built-up sections out of the top 10.
-      for (const h of r.hits.slice(0, 10)) expect(h.builtUpShare, h.name).toBeLessThan(0.5);
+      // Mostly built-up sections stay out of the top 10 (DESIGN §6.4); with natureShare from
+      // the build they're left out altogether.
+      for (const h of r.hits.slice(0, 10)) expect(h.natureShare, h.name).toBeGreaterThan(0.5);
+      if (context(weekday).trails.natureFromLandUse)
+        for (const h of r.hits)
+          expect(h.natureShare, h.name).toBeGreaterThanOrEqual(MIN_NATURE_SHARE);
     },
   );
 

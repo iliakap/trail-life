@@ -6,6 +6,7 @@ import {
   chooseJourneys,
   legsViaSameStops,
   MAX_OTHER_OPTIONS,
+  MIN_NATURE_SHARE,
   NATURE_FLOOR,
   sectionScore,
   journeyOptions,
@@ -568,7 +569,7 @@ describe('searchRuns', () => {
   });
 });
 
-describe('score and the temporary nature proxy', () => {
+describe('score and nature', () => {
   it('scores per DESIGN §6.4', () => {
     // 240 min hike, desired 270, 30 + 30 min travel, nature 0.5.
     expect(sectionScore(0.5, 240, 270, 30, 30)).toBeCloseTo(0.5 * (240 / 270) * (240 / 300), 12);
@@ -615,11 +616,12 @@ describe('score and the temporary nature proxy', () => {
       ],
     };
     const prep = prepareTrails(trails, stops);
-    const whole = prep.secBuiltUp[0] ?? NaN;
-    expect(whole).toBeGreaterThan(0.4);
-    expect(whole).toBeLessThan(0.8);
-    expect(prep.secNature[0]).toBeCloseTo(1 - whole, 12);
-    expect(prep.secBuiltUp[1]).toBeLessThan(0.3);
+    expect(prep.natureFromLandUse).toBe(false);
+    const whole = prep.secNatureShare[0] ?? NaN;
+    expect(whole).toBeGreaterThan(0.2);
+    expect(whole).toBeLessThan(0.6);
+    expect(prep.secNature[0]).toBeCloseTo(whole, 12);
+    expect(prep.secNatureShare[1]).toBeGreaterThan(0.7);
     expect([prep.secLoM[1], prep.secHiM[1]]).toEqual([1000, 2000]);
     // Fully built-up never goes below the floor.
     const dense = prepareTrails(trails, [
@@ -627,8 +629,50 @@ describe('score and the temporary nature proxy', () => {
       ...stops.map((s) => ({ ...s, lat: s.lat + 0.0095 })),
     ]);
     expect(dense.secNature[0]).toBeGreaterThanOrEqual(NATURE_FLOOR);
+
+    // With natureShare from the build: used as is (no proxy), and under MIN_NATURE_SHARE left out.
+    const withNature: Trails = {
+      ...trails,
+      sections: trails.sections.map((s, i) => ({ ...s, natureShare: i === 0 ? 0.9 : 0.4 })),
+    };
+    const measured = prepareTrails(withNature, stops);
+    expect(measured.natureFromLandUse).toBe(true);
+    expect([...measured.secNatureShare]).toEqual([0.9, 0.4]);
+    expect([...measured.secNature]).toEqual([0.9, 0]);
+    expect(MIN_NATURE_SHARE).toBe(0.5);
+    expect([...prepareTrails(withNature, stops, { minNatureShare: 0 }).secNature]).toEqual([
+      0.9, 0.4,
+    ]);
+  });
+
+  it('leaves sections under MIN_NATURE_SHARE out of the scan', () => {
+    const { prep, out, back } = natureScanFixture();
+    expect(scanSections(prep(0.6), out, back, 0, 1000).fromIdx[0]).toBe(0);
+    expect(scanSections(prep(0.49), out, back, 0, 1000).fromIdx[0]).toBe(-1);
+    const t = prep(0.49).trails;
+    const s = t.sections[0] ?? { from: 0, to: 1, trailM: 0, climbM: 0 };
+    expect(sectionPairReference(t, s, out, back, 0, 1000, 0.49)).toBeNull();
   });
 });
+
+/** One 3 km section with a stop at each end, reachable both ways, and a given natureShare. */
+function natureScanFixture() {
+  const trails = (natureShare: number): Trails => ({
+    numbering: '0123456789abcdef',
+    stopCount: 2,
+    pieces: [],
+    accessPoints: [
+      { piece: 0, point: 0, stops: [{ stop: 0, walkM: 0 }] },
+      { piece: 0, point: 60, stops: [{ stop: 1, walkM: 0 }] },
+    ],
+    sections: [{ from: 0, to: 1, trailM: 3000, climbM: 0, natureShare }],
+  });
+  return {
+    prep: (natureShare: number) => prepareTrails(trails(natureShare), []),
+    out: { time: [480, 480], home: [450, 450] },
+    back: { time: [1200, 1200], home: [1230, 1230] },
+  };
+}
 
 describe('loops', () => {
   const piece = (lat: number[], lon: number[], distM: number[]): TrailPiece => ({

@@ -38,11 +38,15 @@
 // Score (DESIGN §6.4, first version):
 //   nature × min(1, hike / desired) × hike / (hike + travel out + travel back),
 //   desired = the middle of the hiking range.
-// `nature` is a TEMPORARY proxy until the build computes natureShare from OSM land use
-// (DESIGN §6.4, post-MVP): 1 − the share of the section's trail with at least
-// BUILT_UP_MIN_STOPS stops within BUILT_UP_RADIUS_M (dense stops ≈ built-up land), floored at
-// NATURE_FLOOR so mostly urban sections sink in the ranking but aren't hidden. It's worked out
-// once per trails load (prepareTrails), from the stop coordinates in meta.
+// `nature` is the section's natureShare from the trails file: the share of its trail outside
+// built-up land in OSM (DESIGN §6.4). Sections under MIN_NATURE_SHARE are left out of the
+// search altogether (DESIGN §6.4's default), not just ranked low: the share is measured from
+// land use, so a section under it really is mostly town.
+// A trails file without natureShare (built before it existed) gets a stop-density proxy
+// instead: 1 − the share of the section's trail with at least BUILT_UP_MIN_STOPS stops within
+// BUILT_UP_RADIUS_M (dense stops ≈ built-up land), floored at NATURE_FLOOR so mostly urban
+// sections sink but aren't hidden (the proxy wrongly sinks trails like the Haifa Wadis, so it
+// mustn't hide them). Both are worked out once per trails load (prepareTrails).
 import { DEFAULT_MAX_RIDES, DEFAULT_TRANSFER_MINUTES } from './raptor.ts';
 import {
   backward,
@@ -85,7 +89,12 @@ export const RESCORE_EXTRA_TRAILS = 5;
  */
 export const OTHER_OPTION_MAX_OVERLAP = 0.5;
 
-// The temporary nature proxy (see the header; replaced by natureShare from the build, post-MVP).
+/**
+ * Sections with a natureShare (from the build's land use) below this are left out (DESIGN
+ * §6.4: "sections under 50% nature are left out by default"). prepareTrails can lower it.
+ */
+export const MIN_NATURE_SHARE = 0.5;
+// The stop-density proxy for trails files without natureShare (see the header).
 /** A trail point is "built-up" when at least BUILT_UP_MIN_STOPS stops are this close, meters. */
 export const BUILT_UP_RADIUS_M = 400;
 export const BUILT_UP_MIN_STOPS = 4;
@@ -278,10 +287,10 @@ export type SearchHit = {
   /** The score (header) of the journeys shown: from travelOutMinutes and travelBackMinutes. */
   score: number;
   /**
-   * Share of the section's trail with dense stops nearby (≈ built-up land), 0..1: the
-   * temporary nature proxy is max(NATURE_FLOOR, 1 − builtUpShare).
+   * Share of the section's trail outside built-up land, 0..1: the trails file's natureShare,
+   * or for an older file without it the stop-density proxy (header) before NATURE_FLOOR.
    */
-  builtUpShare: number;
+  natureShare: number;
   ridesOut: number;
   ridesBack: number;
   /** Display names of the lines, in travel order. */
@@ -368,19 +377,24 @@ export type PreparedTrails = {
   /** Where each section runs on its piece: from secLoM to secHiM along it (distM), meters. */
   secLoM: Float64Array;
   secHiM: Float64Array;
-  /** Temporary nature proxy (header): share of the section near dense stops, 0..1. */
-  secBuiltUp: Float64Array;
-  /** max(NATURE_FLOOR, 1 − secBuiltUp): the score's nature factor. */
+  /** True when the nature figures come from the trails file's natureShare, false: the proxy. */
+  natureFromLandUse: boolean;
+  /** The section's natureShare, or the proxy's 1 − built-up share (header), 0..1. */
+  secNatureShare: Float64Array;
+  /**
+   * The score's nature factor. From natureShare: the share, or 0 below minNatureShare (the
+   * section is left out: scanSections skips nature 0). Proxy: max(NATURE_FLOOR, share).
+   */
   secNature: Float64Array;
 };
 
-/** Stop coordinates (meta.stops), for the temporary nature proxy. */
+/** Stop coordinates (meta.stops), for the nature proxy. */
 export type StopCoords = readonly { lat: number; lon: number }[];
 
 /**
  * Per piece, the prefix count of its points that are "built-up" (≥ BUILT_UP_MIN_STOPS stops
  * within BUILT_UP_RADIUS_M): built[p][j] = built-up points among points 0 .. j−1.
- * The temporary nature proxy (header). About 50 ms in Node for the whole country.
+ * The nature proxy for files without natureShare (header). About 50 ms in Node for the country.
  */
 function builtUpPrefix(trails: Trails, stops: StopCoords): Uint32Array[] {
   const lat = Float64Array.from(stops, (s) => s.lat);
@@ -404,7 +418,15 @@ function builtUpPrefix(trails: Trails, stops: StopCoords): Uint32Array[] {
   });
 }
 
-export function prepareTrails(trails: Trails, stops: StopCoords): PreparedTrails {
+/**
+ * `stops` (meta.stops) are used only for the nature proxy, when the file has no natureShare.
+ * `minNatureShare` (default MIN_NATURE_SHARE): sections with a lower natureShare are left out.
+ */
+export function prepareTrails(
+  trails: Trails,
+  stops: StopCoords,
+  options: { minNatureShare?: number } = {},
+): PreparedTrails {
   const A = trails.accessPoints.length;
   const apStart = new Uint32Array(A + 1);
   let n = 0;
@@ -438,9 +460,12 @@ export function prepareTrails(trails: Trails, stops: StopCoords): PreparedTrails
   const secPiece = new Uint32Array(N);
   const secLoM = new Float64Array(N);
   const secHiM = new Float64Array(N);
-  const secBuiltUp = new Float64Array(N);
+  const secNatureShare = new Float64Array(N);
   const secNature = new Float64Array(N);
-  const built = builtUpPrefix(trails, stops);
+  // The file has natureShare on every section or on none (encodeTrails).
+  const natureFromLandUse = trails.sections[0]?.natureShare !== undefined;
+  const minNature = options.minNatureShare ?? MIN_NATURE_SHARE;
+  const built = natureFromLandUse ? [] : builtUpPrefix(trails, stops);
   trails.sections.forEach((s, i) => {
     secFrom[i] = s.from;
     secTo[i] = s.to;
@@ -455,10 +480,16 @@ export function prepareTrails(trails: Trails, stops: StopCoords): PreparedTrails
     const dist = trails.pieces[a.piece]?.points.distM;
     secLoM[i] = dist?.[lo] ?? 0;
     secHiM[i] = dist?.[hi] ?? s.trailM;
-    const pre = built[a.piece];
-    const share = pre && hi > lo ? (pre[hi]! - pre[lo]!) / (hi - lo) : 0;
-    secBuiltUp[i] = share;
-    secNature[i] = Math.max(NATURE_FLOOR, 1 - share);
+    if (natureFromLandUse) {
+      const share = s.natureShare ?? 0;
+      secNatureShare[i] = share;
+      secNature[i] = share >= minNature && share > 0 ? share : 0;
+    } else {
+      const pre = built[a.piece];
+      const builtShare = pre && hi > lo ? (pre[hi]! - pre[lo]!) / (hi - lo) : 0;
+      secNatureShare[i] = 1 - builtShare;
+      secNature[i] = Math.max(NATURE_FLOOR, 1 - builtShare);
+    }
   });
   const trailOf = new Map<number, number>();
   const pieceTrail = Uint32Array.from(trails.pieces, (p) => {
@@ -493,7 +524,8 @@ export function prepareTrails(trails: Trails, stops: StopCoords): PreparedTrails
     trailCount: trailOf.size,
     secLoM,
     secHiM,
-    secBuiltUp,
+    natureFromLandUse,
+    secNatureShare,
     secNature,
   };
 }
@@ -524,7 +556,7 @@ export type SectionScan = {
  * The ranking score (DESIGN §6.4, first version; see the header):
  * nature × min(1, hike / desired) × hike / (hike + travel out + travel back), all in minutes.
  * Hikes shorter than `desired` (the middle of the hiking range) lose in proportion; the travel
- * share favours hikes that are mostly hiking. `nature` is the temporary proxy (secNature).
+ * share favours hikes that are mostly hiking. `nature` is secNature (prepareTrails).
  */
 export function sectionScore(
   nature: number,
@@ -540,9 +572,10 @@ export function sectionScore(
  * For every section, the best start stop × end stop pair (each access point has up to ~10
  * stops): of the pairs with the hike within [hikeMin, hikeMax] (walks count as hiking, Q11)
  * and margin ≥ 0, the best score, then the larger margin, then the first (stops are stored
- * nearest first). Per-stop times are each stop's own (after the transport limit and the
- * journey choice). Not sectionTiming()'s rule, which picks each end alone for the margin and
- * so can pick a stop whose walk pushes the hike out of range when another stop fits.
+ * nearest first). Sections with secNature 0 (under minNatureShare) are skipped. Per-stop
+ * times are each stop's own (after the transport limit and the journey choice). Not
+ * sectionTiming()'s rule, which picks each end alone for the margin and so can pick a stop
+ * whose walk pushes the hike out of range when another stop fits.
  */
 export function scanSections(
   prep: PreparedTrails,
@@ -606,6 +639,7 @@ export function scanSections(
     const trailM = secTrailM[i]!;
     const climbM = secClimbM[i]!;
     const nature = secNature[i]!;
+    if (nature <= 0) continue; // left out: under minNatureShare (prepareTrails)
     let bestScore = -Infinity;
     let bestMargin = -Infinity;
     let bestHike = NaN;
@@ -1593,7 +1627,7 @@ function buildHit(x: HitInput): SearchHit {
       arriveStart - leaveHome,
       backLegs.length > 0 ? homeArrival - lastRideHome : x.originWalk[lastStop]!,
     ),
-    builtUpShare: prep.secBuiltUp[x.section]!,
+    natureShare: prep.secNatureShare[x.section]!,
     ridesOut: outLegs.filter((l) => l.kind === 'ride').length,
     ridesBack: backLegs.filter((l) => l.kind === 'ride').length,
     linesOut: lines(legsOut),

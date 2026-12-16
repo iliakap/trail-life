@@ -12,9 +12,17 @@
 // - *Names*: `name` is the OSM `name` tag (local language, usually Hebrew); `nameEn` is English
 //   (OSM `name:en`), optional, and the UI falls back to `name` without it. Each has its own
 //   flag, `nameGenerated` / `nameEnGenerated`, set when that name was made up by the build
-//   (DESIGN §6.3) rather than taken from OSM; the UI must mark generated names. The MVP fallback
-//   for an unnamed relation is fallbackTrailName(): "שביל אדום #12" / "Red trail #12", made in
-//   both languages and both flagged as generated.
+//   (DESIGN §6.3) rather than taken from OSM; the UI must mark generated names. An unnamed
+//   relation's pieces are named from the features along them (build/src/trails/names.ts):
+//   "שביל אדום · נחל כזיב" / "Red trail · Nahal Kziv" (a stream or valley it runs along, else a
+//   peak or viewpoint within 1 km), "שביל כחול ליד צור הדסה" / "Blue trail near Tzur Hadassah"
+//   (the nearest settlement), else fallbackTrailName(): "שביל אדום #12" / "Red trail #12". Both
+//   languages are made and both flagged as generated; every generated name starts with
+//   fallbackTrailName(colour, "").
+// - *natureShare* (optional, on every section or on none; the build sets it): the share of the
+//   section's trail outside built-up land in OSM (DESIGN §6.4), in steps of 0.01. Measured on
+//   the 50 m points, each standing for the stretch after it. The search leaves out sections
+//   under 0.5 (search.ts MIN_NATURE_SHARE); files without it get a stop-density proxy there.
 // - A closed *loop* (e.g. the Haifa Wadis Trail) is stored as a line that goes round once and
 //   then repeats its start (up to MAX_SECTION_M, distances and climbs continuing), so that
 //   sections can cross the point where the line happens to start. The *lap* ends at the first
@@ -169,7 +177,7 @@ export type Section = {
   trailM: number;
   /** Climb along the trail in this direction, meters. */
   climbM: number;
-  /** Share of trail length outside built-up land, 0..1 (DESIGN §6.4). Not built in the MVP. */
+  /** Share of trail length outside built-up land, 0..1 in steps of 0.01 (DESIGN §6.4). */
   natureShare?: number;
 };
 

@@ -36,6 +36,7 @@ import {
 } from './raptor.ts';
 import {
   LAST_BUS_WARNING_MINUTES,
+  MIN_NATURE_SHARE,
   sectionScore,
   type SearchHit,
   type SearchLeg,
@@ -438,7 +439,8 @@ export type SectionPair = {
  * Reference for search.ts scanSections, written plainly over the Trails objects: every start
  * stop × end stop pair of the section, keeping hike within [hikeMin, hikeMax] and margin ≥ 0;
  * the best sectionScore() (`nature`: the section's secNature), then the larger margin, then
- * the first pair (nearest stops first). Null when no pair fits.
+ * the first pair (nearest stops first). Null when no pair fits, or when the section has a
+ * natureShare under `minNatureShare` (DESIGN §6.4: left out).
  */
 export function sectionPairReference(
   trails: Trails,
@@ -448,7 +450,13 @@ export function sectionPairReference(
   hikeMin: number,
   hikeMax: number,
   nature: number,
+  minNatureShare = MIN_NATURE_SHARE,
 ): SectionPair | null {
+  if (
+    section.natureShare !== undefined &&
+    (section.natureShare < minNatureShare || section.natureShare <= 0)
+  )
+    return null;
   const desired = (hikeMin + hikeMax) / 2;
   let best: SectionPair | null = null;
   for (const a of trails.accessPoints[section.from]?.stops ?? []) {
@@ -633,6 +641,6 @@ export function itineraryProblems(
     near(after.at(-1)?.arrival ?? NaN, hit.homeIfLeaveAfterHike),
     'after hike: does not arrive at homeIfLeaveAfterHike',
   );
-  check(hit.builtUpShare >= 0 && hit.builtUpShare <= 1, 'builtUpShare out of 0..1');
+  check(hit.natureShare >= 0 && hit.natureShare <= 1, 'natureShare out of 0..1');
   return problems;
 }
