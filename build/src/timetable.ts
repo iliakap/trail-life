@@ -77,10 +77,10 @@ const WEEKDAY_COLUMNS = [
   'saturday',
 ] as const;
 
-/** English names for the biggest agencies, which translations.txt lacks. */
+/** English names for the biggest agencies (by agency_id), which translations.txt lacks. */
 const AGENCY_EN = new Map([
-  ['רכבת ישראל', 'Israel Railways'],
-  ['אגד', 'Egged'],
+  ['2', 'Israel Railways'],
+  ['3', 'Egged'],
 ]);
 
 /** "HH:MM:SS" (hours may exceed 23) -> seconds. */
@@ -326,9 +326,7 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
 
   const translations = await loadTranslations(file('translations.txt'));
   const en = (hebrew: string): string | undefined =>
-    hebrew === ''
-      ? undefined
-      : (translations.get(translationKey(hebrew.trim())) ?? AGENCY_EN.get(hebrew));
+    hebrew === '' ? undefined : translations.get(translationKey(hebrew.trim()));
 
   // 5. Stops, routes and agencies tables.
   const stopRows = new Map<string, MetaStop>();
@@ -380,8 +378,9 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
   const agencies: MetaAgency[] = [];
   await streamCsv(file('agency.txt'), ['agency_id', 'agency_name'], (f, ix) => {
     const name = f[ix[1] ?? 0] ?? '';
-    const nameEn = en(name);
-    agencies.push({ id: f[ix[0] ?? 0] ?? '', name, ...(nameEn ? { nameEn } : {}) });
+    const id = f[ix[0] ?? 0] ?? '';
+    const nameEn = AGENCY_EN.get(id) ?? en(name);
+    agencies.push({ id, name, ...(nameEn ? { nameEn } : {}) });
   });
   const agencyIndex = new Map(agencies.map((a, i) => [a.id, i]));
 

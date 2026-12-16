@@ -210,7 +210,7 @@ export async function ensureGtfs(options: { refresh?: boolean } = {}): Promise<G
   }
   if (!usable) {
     // Download next to the final name and validate there, so a bad download never replaces a good zip.
-    const fresh = `${zip}.new`;
+    const fresh = `${zip}.new-${String(process.pid)}`;
     try {
       const updatedAt = await download(GTFS_URL, fresh);
       const entries = await readZipDirectory(fresh); // is it a complete zip?
@@ -239,15 +239,29 @@ export async function ensureGtfs(options: { refresh?: boolean } = {}): Promise<G
     log('unzipping GTFS (checking CRC-32)');
     const entries = await readZipDirectory(zip);
     // Same zip, some file missing: add just those files (others may be reading the rest).
-    if (stale) await rm(dir, { recursive: true, force: true });
-    await mkdir(dir, { recursive: true });
-    for (const f of GTFS_FILES) {
-      if (!stale && existsSync(join(dir, f))) continue;
-      const entry = entries.find((e) => e.name === f);
-      if (!entry) throw new Error(`GTFS zip lacks ${f}`);
-      await extractEntry(zip, entry, join(dir, f));
+    // New zip: extract into a sibling dir and swap it in, so readers of the old files never see a
+    // half-empty dir.
+    const target = stale ? `${dir}.new-${String(process.pid)}` : dir;
+    if (stale) await rm(target, { recursive: true, force: true });
+    await mkdir(target, { recursive: true });
+    try {
+      for (const f of GTFS_FILES) {
+        if (!stale && existsSync(join(dir, f))) continue;
+        const entry = entries.find((e) => e.name === f);
+        if (!entry) throw new Error(`GTFS zip lacks ${f}`);
+        await extractEntry(zip, entry, join(target, f));
+      }
+      await writeFile(join(target, '.sha256'), sidecar.sha256);
+    } catch (e) {
+      if (stale) await rm(target, { recursive: true, force: true });
+      throw e;
     }
-    await writeFile(stamp, sidecar.sha256);
+    if (stale) {
+      const old = `${dir}.old-${String(process.pid)}`;
+      if (existsSync(dir)) await rename(dir, old);
+      await rename(target, dir);
+      await rm(old, { recursive: true, force: true });
+    }
   }
   return {
     dir,
@@ -343,7 +357,7 @@ export async function loadTranslations(path: string): Promise<Map<string, string
     }
     const m = /^(.*),(HE|EN|AR),(.*)$/.exec(line);
     if (m?.[2] !== 'EN') continue;
-    const key = translationKey(unquote(m[1] ?? ''));
+    const key = translationKey(unquote(m[1] ?? '').trim());
     const text = unquote(m[3] ?? '').trim();
     if (key !== '' && text !== '' && !en.has(key)) en.set(key, text);
   }
