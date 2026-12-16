@@ -20,7 +20,7 @@ import {
 } from '@trail-transit/shared';
 import { assembleTrails, type AssembleResult } from '../assemble.ts';
 import { loadTrailInputs, trailFileSizes } from '../index.ts';
-import { defaultCacheDir } from '../paths.ts';
+import { cacheDir as defaultCacheDir } from '../../cache.ts';
 import { readSpikeData } from './spike-data.ts';
 
 const cacheDir = defaultCacheDir();

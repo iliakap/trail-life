@@ -12,6 +12,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { crc32, createInflateRaw } from 'node:zlib';
 import { cacheDir, log } from './cache.ts';
+import { fetchStreaming } from './http.ts';
 
 export const GTFS_URL = 'https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip';
 export const MAX_AGE_MS = 20 * 3600 * 1000;
@@ -47,11 +48,11 @@ async function download(url: string, dest: string, attempts = 4): Promise<string
   for (let i = 1; ; i++) {
     try {
       log(`downloading ${url}`);
-      const res = await fetch(url);
-      if (!res.ok || !res.body) throw new Error(`HTTP ${String(res.status)}`);
+      // Deadlines on the headers and on every chunk (http.ts); any error retries the whole download.
+      const { res, body } = await fetchStreaming(url);
       const expected = Number(res.headers.get('content-length') ?? NaN);
       const part = `${dest}.part`;
-      await pipeline(Readable.fromWeb(res.body as never), createWriteStream(part));
+      await pipeline(Readable.from(body), createWriteStream(part));
       const size = (await stat(part)).size;
       if (Number.isFinite(expected) && size !== expected)
         throw new Error(`got ${String(size)} bytes, expected ${String(expected)}`);

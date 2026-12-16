@@ -19,6 +19,15 @@ export function resolveUserPath(path: string): string {
   return resolve(process.env.INIT_CWD ?? process.cwd(), path);
 }
 
+/** Where `pnpm build:data` writes by default: `<repo root>/dist/data`. */
+export const DEFAULT_DATA_DIR = join(REPO_ROOT, 'dist/data');
+
+/** The data dir the tests read: env TRAIL_DATA_DIR (resolved like a user path), else DEFAULT_DATA_DIR. */
+export function testDataDir(): string {
+  const env = process.env.TRAIL_DATA_DIR;
+  return env ? resolveUserPath(env) : DEFAULT_DATA_DIR;
+}
+
 const t0 = performance.now();
 /** Log a line prefixed with the seconds since the process started. */
 export function log(msg: string): void {

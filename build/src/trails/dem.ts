@@ -1,13 +1,16 @@
 // SRTM 1 arc-second elevation (DESIGN §3 "Elevation"): 3601 × 3601 big-endian int16 tiles,
 // `<cacheDir>/dem/N{lat}E{lon}.hgt`, uncompressed. Missing tiles are downloaded (gzipped) from
 // the AWS terrain tiles bucket. Israel needs N29–N33 × E034–E035.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import type { SourceInfo } from '@trail-transit/shared';
 
 const SIZE = 3601;
 const VOID = -32768;
-const SKADI_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/skadi';
+export const SKADI_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/skadi';
+/** A tile is 5–25 MB gzipped: one deadline covers the whole request (headers and body). */
+const TILE_TIMEOUT_MS = 5 * 60_000;
 
 /** The tiles covering Israel, Gaza, the West Bank and the Golan Heights. */
 export const ISRAEL_TILES: readonly string[] = [29, 30, 31, 32, 33].flatMap((lat) =>
@@ -20,7 +23,13 @@ export function tileName(lat: number, lon: number): string {
   return `${ns}${String(Math.abs(lat)).padStart(2, '0')}${ew}${String(Math.abs(lon)).padStart(3, '0')}`;
 }
 
-/** Download any of `tiles` missing from `demDir`. */
+/** For manifest.sources.srtm: the tile server, and when the newest of `tiles` was fetched. */
+export function demSource(demDir: string, tiles: readonly string[] = ISRAEL_TILES): SourceInfo {
+  const newest = Math.max(...tiles.map((t) => statSync(join(demDir, `${t}.hgt`)).mtimeMs));
+  return { url: SKADI_URL, fetchedAt: new Date(newest).toISOString() };
+}
+
+/** Download any of `tiles` missing from `demDir`. Any failure retries the tile. */
 export async function ensureDemTiles(
   demDir: string,
   tiles: readonly string[] = ISRAEL_TILES,
@@ -35,7 +44,7 @@ export async function ensureDemTiles(
     let bytes: Uint8Array | undefined;
     for (let attempt = 1; !bytes; attempt++) {
       try {
-        const res = await fetch(url);
+        const res = await fetch(url, { signal: AbortSignal.timeout(TILE_TIMEOUT_MS) });
         if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
         bytes = gunzipSync(new Uint8Array(await res.arrayBuffer()));
       } catch (e) {

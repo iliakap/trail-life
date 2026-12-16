@@ -1,14 +1,15 @@
-// Checks on a real trails.bin.gz, when one has been built: env TRAILS_BIN, else
-// <repo root>/dist/data/trails.bin.gz. Skipped otherwise, so a fresh clone's `pnpm check` passes.
+// Checks on a real trails.bin.gz, when one has been built: <data dir>/trails.bin.gz, where the
+// data dir is env TRAIL_DATA_DIR, else <repo root>/dist/data (the same dir data.test.ts reads).
+// Skipped otherwise, so a fresh clone's `pnpm check` passes.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { checkTrails, decodeTrails, TRAILS_FILE_NAME } from '@trail-transit/shared';
 import { namingProblems } from './names.ts';
-import { REPO_ROOT } from './paths.ts';
+import { testDataDir } from '../cache.ts';
 
-const path = process.env.TRAILS_BIN ?? join(REPO_ROOT, 'dist', 'data', TRAILS_FILE_NAME);
+const path = join(testDataDir(), TRAILS_FILE_NAME);
 const present = existsSync(path);
 
 describe.skipIf(!present)(`real trails file (${path})`, () => {

@@ -31,6 +31,7 @@ import {
 } from '@trail-transit/shared';
 import { log } from './cache.ts';
 import { ensureGtfs, streamCsv } from './gtfs.ts';
+import { addBoardableDepartures } from './trails/departures.ts';
 
 export type TimetableOptions = {
   /** First service day, ISO. */
@@ -46,6 +47,11 @@ export type TimetableResult = {
   meta: Meta;
   /** Complete except for `trails`; the caller writes it with writeManifest(). */
   manifest: Manifest;
+  /**
+   * Boardable departures per stop number, summed over all the days built
+   * (trails/departures.ts): how well each stop is served, for the trail build.
+   */
+  stopDepartures: Float64Array;
 };
 
 const gz = (bytes: Uint8Array) => new Uint8Array(gzipSync(bytes, { level: 9 }));
@@ -266,6 +272,7 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
   // 6. One timetable per day.
   await mkdir(outDir, { recursive: true });
   const days: Manifest['days'] = [];
+  const stopDepartures = new Float64Array(stops.length);
   for (const [d, iso] of dates.entries()) {
     const inputs: TripInput[] = [];
     for (const t of usable) {
@@ -285,6 +292,7 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
       routeCount: routes.length,
       trips: inputs,
     });
+    addBoardableDepartures(tt, stopDepartures);
     const served = gz(encodeTimetable(tt));
     const name = dayFileName(iso);
     await writeFile(join(outDir, name), served);
@@ -321,5 +329,5 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
     days,
     meta: metaFile,
   };
-  return { outDir, meta, manifest };
+  return { outDir, meta, manifest, stopDepartures };
 }

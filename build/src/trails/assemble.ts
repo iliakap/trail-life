@@ -6,6 +6,9 @@
 // encoder stores them (coordinates 1e-5°, meters whole) before anything is derived from them,
 // so the Trails returned here equal decodeTrails(encodeTrails(...)) and checkTrails() holds.
 //
+// Closed loops are stored with their start repeated after the end, so sections can cross the
+// seam (loop.ts).
+//
 // Only pieces with at least one section are shipped, and only the access points that some
 // section uses: nothing else is reachable from a search. The stats count everything.
 import {
@@ -17,8 +20,9 @@ import {
   type TrailPiece,
   type Trails,
 } from '@trail-transit/shared';
-import { findAccessPoints, stopLocations } from './access.ts';
+import { findAccessPoints, stopLocations, type FoundAccessPoint } from './access.ts';
 import { joinWays, lineLength, type Line } from './join.ts';
+import { closeLoop, isClosedLoop, loopRepeatCount, repeatLoopStart } from './loop.ts';
 import { pieceNames, trailColour } from './names.ts';
 import { climbProfile, fillGaps, resample } from './profile.ts';
 import { cutSections } from './sections.ts';
@@ -43,6 +47,12 @@ export type AssembleOptions = {
   /** Most stops kept per access point. Default MAX_STOPS_PER_ACCESS; raise only to measure. */
   maxStopsPerAccess?: number;
   minPieceM?: number;
+  /**
+   * Boardable departures per stop number over the build run's days (departures.ts). When
+   * given, crowded access points keep the nearest half of their stops and the best-served of
+   * the rest (access.ts chooseStops); left out, the nearest.
+   */
+  stopDepartures?: ArrayLike<number>;
   log?: (msg: string) => void;
 };
 
@@ -57,6 +67,10 @@ export type TrailStats = {
   /** Share of the relations' length that is in each relation's longest line. */
   longestLineShare: number;
   piecesMin1km: number;
+  /** Of piecesMin1km, the closed loops (loop.ts). */
+  loops: number;
+  /** Sections that cross a loop's seam (included in `sections`). */
+  seamSections: number;
   pieceKm: number;
   piecesWith2Access: number;
   accessPoints: number;
@@ -101,6 +115,8 @@ export function assembleTrails(
     breaks: 0,
     longestLineShare: 0,
     piecesMin1km: 0,
+    loops: 0,
+    seamSections: 0,
     pieceKm: 0,
     piecesWith2Access: 0,
     accessPoints: 0,
@@ -139,33 +155,63 @@ export function assembleTrails(
     lines.forEach((line, li) => {
       if ((lengths[li] ?? 0) < minPieceM) return;
       stats.piecesMin1km++;
-      const s = resample(line);
-      const lat = s.lat.map(round5);
-      const lon = s.lon.map(round5);
-      const distM = s.distM.map(Math.round);
-      const rawEle = lat.map((la, i) => dem.elevation(la, lon[i] ?? 0));
-      stats.points += lat.length;
-      stats.pointsWithoutElevation += rawEle.filter(Number.isNaN).length;
-      const climb = climbProfile(fillGaps(rawEle));
+      const closed = isClosedLoop(line);
+      const s = resample(closed ? closeLoop(line) : line);
+      const lap = {
+        lat: s.lat.map(round5),
+        lon: s.lon.map(round5),
+        distM: s.distM.map(Math.round),
+        ele: [] as number[],
+      };
+      lap.ele = lap.lat.map((la, i) => dem.elevation(la, lap.lon[i] ?? 0));
+      const n = lap.lat.length;
+      const lapM = lap.distM[n - 1] ?? 0;
+      stats.points += n;
+      stats.pointsWithoutElevation += lap.ele.filter(Number.isNaN).length;
+      stats.pieceKm += lapM / 1000;
+      if (closed) stats.loops++;
+      // A loop gets its first LOOP_REPEAT_M repeated after the end (loop.ts).
+      const repeat = closed ? loopRepeatCount(lap.distM) : 0;
+      const { lat, lon, distM, ele } = closed ? repeatLoopStart(lap, repeat) : lap;
+      const climb = climbProfile(fillGaps(ele));
       const climbFwdM = climb.climbFwdM.map(Math.round);
       const climbBwdM = climb.climbBwdM.map(Math.round);
-      stats.pieceKm += (distM.at(-1) ?? 0) / 1000;
 
-      const found = findAccessPoints({ lat, lon, distM }, stops, {
-        ...(options.maxStopsPerAccess === undefined ? {} : { maxStops: options.maxStopsPerAccess }),
-      });
+      // Access points on the line itself (for a loop: once round, without the closing point).
+      const m = closed ? n - 1 : n;
+      const found: FoundAccessPoint[] = findAccessPoints(
+        { lat: lat.slice(0, m), lon: lon.slice(0, m), distM: distM.slice(0, m) },
+        stops,
+        {
+          ...(options.maxStopsPerAccess === undefined
+            ? {}
+            : { maxStops: options.maxStopsPerAccess }),
+          ...(options.stopDepartures === undefined
+            ? {}
+            : { stopDepartures: options.stopDepartures }),
+          ...(closed ? { closedLengthM: lapM } : {}),
+        },
+      );
       stats.accessPoints += found.length;
       if (found.length >= 2) stats.piecesWith2Access++;
+      // On a loop, each access point in the repeated stretch has a twin there.
+      const twins = found
+        .filter((a) => a.point <= repeat && closed)
+        .map((a) => ({ ...a, point: n - 1 + a.point }));
+      const all = [...found, ...twins];
+      const isTwin = (k: number) => k >= found.length;
       const points = { distM, climbFwdM, climbBwdM };
+      // Between two twins duplicates a section between the originals; beyond one lap goes
+      // more than once round. Exactly one lap (an access point to its own twin) is kept.
       const local = cutSections(
         points,
-        found.map((a) => a.point),
+        all.map((a) => a.point),
         0,
-      );
+      ).filter((sec) => !(isTwin(sec.from) && isTwin(sec.to)) && (!closed || sec.trailM <= lapM));
       stats.sections += local.length;
+      stats.seamSections += local.filter((sec) => isTwin(sec.from) || isTwin(sec.to)).length;
       for (const sec of local) {
-        const walks =
-          (found[sec.from]?.stops[0]?.walkM ?? 0) + (found[sec.to]?.stops[0]?.walkM ?? 0);
+        const walks = (all[sec.from]?.stops[0]?.walkM ?? 0) + (all[sec.to]?.stops[0]?.walkM ?? 0);
         const minutes = naismithMinutes(sec.trailM + walks, sec.climbM);
         if (minutes < 180) stats.sectionsUnder3h++;
         else if (minutes <= 360) stats.sections3to6h++;
@@ -179,10 +225,10 @@ export function assembleTrails(
       for (const sec of local)
         for (const k of [sec.from, sec.to]) if (!remap.has(k)) remap.set(k, -1);
       const usedLocal = [...remap.keys()].sort(
-        (a, b) => (found[a]?.point ?? 0) - (found[b]?.point ?? 0),
+        (a, b) => (all[a]?.point ?? 0) - (all[b]?.point ?? 0),
       );
       for (const k of usedLocal) {
-        const a = found[k];
+        const a = all[k];
         if (!a) continue;
         remap.set(k, accessPoints.length);
         accessPoints.push({
@@ -195,7 +241,11 @@ export function assembleTrails(
           stats.accessPointsCapped++;
           stats.stopsDropped += a.dropped.length;
         }
-        stats.maxStopsInReach = Math.max(stats.maxStopsInReach, a.stops.length + a.dropped.length);
+        if (!isTwin(k))
+          stats.maxStopsInReach = Math.max(
+            stats.maxStopsInReach,
+            a.stops.length + a.dropped.length,
+          );
       }
       for (const sec of local)
         sections.push({ ...sec, from: remap.get(sec.from) ?? -1, to: remap.get(sec.to) ?? -1 });

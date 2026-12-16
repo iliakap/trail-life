@@ -11,11 +11,12 @@ import {
   checkTrails,
   TRAILS_FILE_NAME,
   type Meta,
+  type SourceInfo,
   type Trails,
 } from '@trail-transit/shared';
 import { ensureOsmExtract, readHikingRelations, type HikingRelationsResult } from '../osm.ts';
 import { assembleTrails, type AssembleResult, type TrailStats } from './assemble.ts';
-import { Dem, ensureDemTiles } from './dem.ts';
+import { Dem, demSource, ensureDemTiles } from './dem.ts';
 
 export type BuildTrailsOptions = {
   /** This build run's meta: stop numbering id, stop count and coordinates. */
@@ -26,6 +27,11 @@ export type BuildTrailsOptions = {
   outDir: string;
   /** Download the OSM extract even if the cached one is fresh. */
   refresh?: boolean;
+  /**
+   * Boardable departures per stop over the run's days (departures.ts), to choose which stops a
+   * crowded access point keeps. Left out: the nearest MAX_STOPS_PER_ACCESS.
+   */
+  stopDepartures?: ArrayLike<number>;
   log?: (msg: string) => void;
 };
 
@@ -40,6 +46,10 @@ export type FileSizes = {
 
 export type BuildTrailsResult = {
   path: string;
+  /** The bytes written to `path` (gzipped), for the manifest. */
+  gz: Uint8Array;
+  /** For manifest.sources. */
+  sources: { osm: SourceInfo; srtm: SourceInfo };
   trails: Trails;
   stats: TrailStats;
   sizes: FileSizes;
@@ -70,23 +80,31 @@ export async function loadTrailInputs(options: {
   cacheDir: string;
   refresh?: boolean;
   log?: (msg: string) => void;
-}): Promise<{ osm: HikingRelationsResult; dem: Dem }> {
+}): Promise<{
+  osm: HikingRelationsResult;
+  dem: Dem;
+  sources: { osm: SourceInfo; srtm: SourceInfo };
+}> {
   const log = options.log ?? (() => undefined);
-  const pbf = await ensureOsmExtract({
+  const extract = await ensureOsmExtract({
     cacheDir: options.cacheDir,
     log,
     ...(options.refresh === undefined ? {} : { refresh: options.refresh }),
   });
-  const osm = await readHikingRelations(pbf, { log });
+  const osm = await readHikingRelations(extract.path, { log });
   const demDir = join(options.cacheDir, 'dem');
   await ensureDemTiles(demDir, undefined, log);
-  return { osm, dem: new Dem(demDir) };
+  return {
+    osm,
+    dem: new Dem(demDir),
+    sources: { osm: extract.source, srtm: demSource(demDir) },
+  };
 }
 
 export async function buildTrails(options: BuildTrailsOptions): Promise<BuildTrailsResult> {
   const t0 = performance.now();
   const log = options.log ?? (() => undefined);
-  const { osm, dem } = await loadTrailInputs(options);
+  const { osm, dem, sources } = await loadTrailInputs(options);
   log(
     `OSM: ${String(osm.relations.length)} hiking relations; ${String(osm.stats.missingWays)} way members and ` +
       `${String(osm.stats.missingNodes)} nodes outside the extract, ${String(osm.stats.duplicateWays)} repeated ways`,
@@ -95,7 +113,10 @@ export async function buildTrails(options: BuildTrailsOptions): Promise<BuildTra
     osm.relations,
     { numbering: options.meta.numbering, stops: options.meta.stops },
     dem,
-    { log },
+    {
+      log,
+      ...(options.stopDepartures === undefined ? {} : { stopDepartures: options.stopDepartures }),
+    },
   );
   const problems = checkTrails(result.trails);
   if (problems.length > 0) throw new Error(`trails: checkTrails failed:\n${problems.join('\n')}`);
@@ -106,8 +127,9 @@ export async function buildTrails(options: BuildTrailsOptions): Promise<BuildTra
   const sizes = trailFileSizes(result.trails);
   const seconds = (performance.now() - t0) / 1000;
   log(`trails: wrote ${path}, ${(gz.length / 1e6).toFixed(2)} MB gzip [${seconds.toFixed(1)} s]`);
-  return { path, trails: result.trails, stats: result.stats, sizes, seconds };
+  return { path, gz, sources, trails: result.trails, stats: result.stats, sizes, seconds };
 }
 
 export { assembleTrails } from './assemble.ts';
+export { addBoardableDepartures } from './departures.ts';
 export type { TrailStats } from './assemble.ts';
