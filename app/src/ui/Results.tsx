@@ -1,8 +1,9 @@
 import { useState, type KeyboardEvent } from 'react';
 import { weekdayOf } from '@trail-transit/shared';
-import { t } from '../i18n.ts';
+import { t, type MessageKey } from '../i18n.ts';
 import type { Relaxation, SearchHit, SearchLeg, SearchResult } from '../protocol.ts';
 import { clock, duration, km } from './format.ts';
+import { shabbatCheck } from './shabbat.ts';
 import { hikeLine, legLines, lineLabel, sameWayHome, stopLabel } from './legs.ts';
 
 /** The English name to show and whether it was generated (must be marked, DESIGN §6.3). */
@@ -91,7 +92,12 @@ function Options({ hit }: { hit: SearchHit }) {
   );
 }
 
-function Hit({ hit: h, rank }: { hit: SearchHit; rank: number }) {
+function Hit({ hit: h, rank, result }: { hit: SearchHit; rank: number; result: SearchResult }) {
+  const shabbatEnds = shabbatCheck(
+    result.date,
+    weekdayOf(result.date),
+    h.legsOut.find((l) => l.kind === 'ride')?.departure,
+  );
   const [open, setOpen] = useState(false);
   const toggle = () => {
     setOpen((o) => !o);
@@ -144,6 +150,9 @@ function Hit({ hit: h, rank }: { hit: SearchHit; rank: number }) {
             })}
           </div>
         )}
+        {shabbatEnds !== undefined && (
+          <div className="hit-warn">{t('results.checkRuns', { time: clock(shabbatEnds) })}</div>
+        )}
         <div className="hit-more" aria-hidden="true">
           {open ? '▴' : '▾'} {open ? t('results.hideLegs') : t('results.showLegs')}
         </div>
@@ -156,22 +165,23 @@ function Hit({ hit: h, rank }: { hit: SearchHit; rank: number }) {
 
 function relaxationText(r: Relaxation): string {
   const n = r.trails;
+  const k = (base: string) => `${base}.${n === 1 ? 'one' : 'other'}` as MessageKey;
   switch (r.kind) {
     case 'transport':
-      return t('results.relaxTransport', { n, d: duration(r.maxTransportMinutes) });
+      return t(k('results.relaxTransport'), { n, d: duration(r.maxTransportMinutes) });
     case 'hikeRange':
-      return t('results.relaxHikeRange', {
+      return t(k('results.relaxHikeRange'), {
         n,
         min: duration(r.hikeMinutes.min),
         max: duration(r.hikeMinutes.max),
       });
     case 'homeBy':
-      return t('results.relaxHomeBy', {
+      return t(k('results.relaxHomeBy'), {
         n,
         time: r.homeBy === 24 * 60 ? t('form.midnight').toLowerCase() : clock(r.homeBy),
       });
     case 'departure':
-      return t('results.relaxDeparture', { n, time: clock(r.earliestDeparture) });
+      return t(k('results.relaxDeparture'), { n, time: clock(r.earliestDeparture) });
   }
 }
 
@@ -218,7 +228,7 @@ export function Results({ result }: { result: SearchResult }) {
       ) : (
         <ol className="hits">
           {result.hits.map((h, i) => (
-            <Hit key={h.section} hit={h} rank={i + 1} />
+            <Hit key={h.section} hit={h} rank={i + 1} result={result} />
           ))}
         </ol>
       )}
