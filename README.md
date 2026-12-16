@@ -35,3 +35,14 @@ On built data (`dist/data`, or `TRAIL_DATA_DIR`):
 
 - `node app/scripts/search-bench.ts [YYYY-MM-DD] [lat,lon] [--oracle]`: search timings and counts per transport-limit mode, the top 10, and a "home by" sweep.
 - `app/scripts/browser-check.mjs`: the app in headless Chrome against the dev server (geolocation, dates, stale searches, timings, CPU ×4, 360 px), saving each search to compare with Node via `node app/scripts/browser-compare.ts <file>...`. It needs puppeteer-core, which is not a repo dependency: install it in a scratch folder (`npm install --prefix /tmp/pptr puppeteer-core`) and see the script's header for the commands.
+
+## Deploy
+
+```sh
+pnpm deploy:site            # check, build data (14 days) and app, publish
+pnpm deploy:site --dry-run  # everything except the push; the site is left in dist/site
+```
+
+(`pnpm deploy` is a built-in pnpm command, hence `deploy:site`.) Options: `--days N` (default 14), `--skip-check`, `--skip-data` (reuse `dist/data`), `--dry-run`, `--remote <name>` (default `origin`). The script (`scripts/deploy.mjs`) runs `pnpm check`, `pnpm build:data`, `pnpm build:app`, assembles `dist/site` (app, `data/`, `.nojekyll`, `404.html`) and force-pushes it to the `gh-pages` branch as a single orphan commit, so the branch is replaced on every deploy and the repo does not grow. Nothing generated is committed to `main`. Downloads in `.cache/` are reused when fresh. It prints the Pages URL at the end (`https://<user>.github.io/<repo>/`).
+
+One-time setup on GitHub: Settings, Pages, Source: "Deploy from a branch", branch `gh-pages`, folder `/ (root)`. The push needs GitHub auth on this machine (for example `gh auth login`, or an SSH key for the remote).
