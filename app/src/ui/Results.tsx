@@ -93,10 +93,13 @@ function Options({ hit }: { hit: SearchHit }) {
 }
 
 function Hit({ hit: h, rank, result }: { hit: SearchHit; rank: number; result: SearchResult }) {
-  const shabbatEnds = shabbatCheck(
+  const departures = (legs: SearchLeg[]) =>
+    legs.flatMap((l) => (l.kind === 'ride' ? [l.departure] : []));
+  const caution = shabbatCheck(
     result.date,
     weekdayOf(result.date),
-    h.legsOut.find((l) => l.kind === 'ride')?.departure,
+    departures(h.legsOut),
+    departures(h.legsBack),
   );
   const [open, setOpen] = useState(false);
   const toggle = () => {
@@ -150,8 +153,12 @@ function Hit({ hit: h, rank, result }: { hit: SearchHit; rank: number; result: S
             })}
           </div>
         )}
-        {shabbatEnds !== undefined && (
-          <div className="hit-warn">{t('results.checkRuns', { time: clock(shabbatEnds) })}</div>
+        {caution !== undefined && (
+          <div className="hit-warn">
+            {t(caution.kind === 'ends' ? 'results.checkRuns' : 'results.checkRunsStarts', {
+              time: clock(caution.time),
+            })}
+          </div>
         )}
         <div className="hit-more" aria-hidden="true">
           {open ? '▴' : '▾'} {open ? t('results.hideLegs') : t('results.showLegs')}

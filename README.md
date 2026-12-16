@@ -27,7 +27,7 @@ pnpm build:data && pnpm dev:https
 1. Vite prints the addresses, e.g. `Network: https://192.168.0.115:5173/` (if 5173 is taken it picks the next port: use the printed one).
 2. Open that `https://<ip>:5173` URL on the phone, on the same Wi-Fi.
 3. Accept the certificate warning once (Chrome Android: "Advanced" then "Proceed to ... (unsafe)").
-4. The laptop's firewall must allow inbound TCP 5173 from the LAN. With `ufw` active: `sudo ufw allow from 192.168.0.0/24 to any port 5173 proto tcp` (adjust the subnet; remove it later with `sudo ufw delete allow from 192.168.0.0/24 to any port 5173 proto tcp`). With `firewalld`: `sudo firewall-cmd --add-port=5173/tcp` (temporary, until reload).
+4. The laptop's firewall must allow inbound TCP 5173 from the LAN. With `ufw` active: `sudo ufw allow from 192.168.0.0/24 to any port 5173 proto tcp` (adjust the subnet; remove it later with `sudo ufw delete allow from 192.168.0.0/24 to any port 5173 proto tcp`). With `firewalld`: `sudo firewall-cmd --add-rich-rule='rule family=ipv4 source address=192.168.0.0/24 port port=5173 protocol=tcp accept'` (temporary, until reload). Only open the port like this on a trusted home network.
 
 ### Dev scripts for the search
 

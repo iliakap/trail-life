@@ -56,6 +56,7 @@ const en = {
   'results.meta': 'Searched in {ms} ms; {trails} trails fit, the best stretch of each shown.',
   'results.empty': 'No hikes fit.',
   'results.checkRuns': 'Check this runs: Shabbat ends ≈ {time}',
+  'results.checkRunsStarts': 'Check this runs: Shabbat starts ≈ {time}',
   'results.emptyTry':
     'Try leaving earlier, allowing more transport time, a wider hiking range or a later home-by time.',
   'results.relaxTransport.one': '1 hike would fit with up to {d} of transport each way.',

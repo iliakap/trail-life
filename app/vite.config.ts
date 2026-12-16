@@ -61,7 +61,7 @@ export default defineConfig({
   base: './',
   // DEV_HTTPS=1 (pnpm dev:https): a self-signed certificate, so a phone on the LAN gets a secure
   // context (navigator.geolocation needs one). Plain `pnpm dev` stays HTTP.
-  plugins: [react(), serveData(dataDir), ...(process.env.DEV_HTTPS ? [basicSsl()] : [])],
+  plugins: [react(), serveData(dataDir), ...(process.env.DEV_HTTPS === '1' ? [basicSsl()] : [])],
   worker: { format: 'es' },
   build: { outDir: resolve(import.meta.dirname, '../dist/app'), emptyOutDir: true },
   test: { environment: 'node' },
