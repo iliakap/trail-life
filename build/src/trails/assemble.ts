@@ -1,8 +1,10 @@
 // The trail build's core, without I/O: relations + stops + elevation -> Trails (DESIGN §5.2).
 //
-// Per relation: join its ways into lines (join.ts); every line ≥ 1 km becomes a piece, sampled
-// every 50 m with elevation and climb (profile.ts); access points are found along it
-// (access.ts) and sections cut between them (sections.ts). Values are rounded the way the
+// Per relation: join its ways into lines (join.ts), leaving out side trails (SIDE_ROLES); every
+// line ≥ 1 km becomes a piece, sampled every 50 m with elevation and climb (profile.ts); access
+// points are found along it (access.ts) and sections cut between them (sections.ts). With land
+// use given, each section gets its natureShare (landuse.ts); with named features, an unnamed
+// relation's shipped pieces get names made from them (names.ts). Values are rounded the way the
 // encoder stores them (coordinates 1e-5°, meters whole) before anything is derived from them,
 // so the Trails returned here equal decodeTrails(encodeTrails(...)) and checkTrails() holds.
 //
@@ -23,9 +25,29 @@ import {
 import { findAccessPoints, stopLocations, type FoundAccessPoint } from './access.ts';
 import { joinWays, lineLength, type Line } from './join.ts';
 import { closeLoop, isClosedLoop, loopRepeatCount, repeatLoopStart } from './loop.ts';
-import { pieceNames, trailColour } from './names.ts';
+import { builtUpPrefix, natureShare } from './landuse.ts';
+import {
+  generatedNames,
+  pieceNames,
+  trailColour,
+  type NameFeatureIndex,
+  type NameLevel,
+} from './names.ts';
 import { climbProfile, fillGaps, resample } from './profile.ts';
 import { cutSections } from './sections.ts';
+
+/**
+ * Member roles of side trails that aren't part of the route itself (OSM route relations: an
+ * excursion to a sight and back, an alternative, an approach or connection to the route).
+ * Joining them into the main line made it longer than the route (the Jerusalem Trail came out
+ * 43.7 km instead of about 40), so they're left out.
+ */
+export const SIDE_ROLES: ReadonlySet<string> = new Set([
+  'alternative',
+  'excursion',
+  'approach',
+  'connection',
+]);
 
 /** Pieces shorter than this are dropped (DESIGN §7: "pieces ≥ 1 km"). */
 export const MIN_PIECE_M = 1000;
@@ -33,7 +55,8 @@ export const MIN_PIECE_M = 1000;
 export type RelationInput = {
   id: number;
   tags: Readonly<Record<string, string>>;
-  ways: readonly Line[];
+  /** Way members in order; `role` is the OSM member role (ways with SIDE_ROLES are left out). */
+  ways: readonly (Line & { role?: string })[];
 };
 
 export type StopsInput = {
@@ -53,6 +76,13 @@ export type AssembleOptions = {
    * the rest (access.ts chooseStops); left out, the nearest.
    */
   stopDepartures?: ArrayLike<number>;
+  /**
+   * Built-up land (landuse.ts BuiltUpIndex). When given, every section gets natureShare (DESIGN
+   * §6.4); left out, none does.
+   */
+  builtUp?: { contains(lat: number, lon: number): boolean };
+  /** Named features for generated names (names.ts); left out, "<Colour> trail #<ref>". */
+  nameFeatures?: NameFeatureIndex;
   log?: (msg: string) => void;
 };
 
@@ -87,6 +117,10 @@ export type TrailStats = {
   stopsDropped: number;
   maxStopsInReach: number;
   generatedNames: number;
+  /** Shipped pieces by the recipe step that named them ('osm': a real name), DESIGN §6.3. */
+  nameLevels: Record<NameLevel, number>;
+  /** Shipped sections by natureShare (all 0 without land use). */
+  natureSections: { under50: number; under80: number; atLeast80: number };
   shipped: { pieces: number; accessPoints: number; sections: number; points: number };
 };
 
@@ -130,6 +164,8 @@ export function assembleTrails(
     stopsDropped: 0,
     maxStopsInReach: 0,
     generatedNames: 0,
+    nameLevels: { osm: 0, stream: 0, peak: 0, settlement: 0, ref: 0 },
+    natureSections: { under50: 0, under80: 0, atLeast80: 0 },
     shipped: { pieces: 0, accessPoints: 0, sections: 0, points: 0 },
   };
   const pieces: TrailPiece[] = [];
@@ -140,7 +176,7 @@ export function assembleTrails(
 
   const sorted = [...relations].sort((a, b) => a.id - b.id);
   for (const rel of sorted) {
-    const lines = joinWays(rel.ways);
+    const lines = joinWays(rel.ways.filter((w) => !SIDE_ROLES.has(w.role ?? '')));
     if (lines.length === 0) continue;
     stats.relationsWithWays++;
     const lengths = lines.map(lineLength);
@@ -148,7 +184,7 @@ export function assembleTrails(
     longestKm += Math.max(...lengths) / 1000;
     if (lines.length === 1) stats.relationsOneLine++;
     stats.breaks += lines.length - 1;
-    const names = pieceNames(rel.tags);
+    const relationNames = pieceNames(rel.tags);
     const colour = trailColour(rel.tags);
     const network = (rel.tags.network ?? '').trim();
 
@@ -247,8 +283,37 @@ export function assembleTrails(
             a.stops.length + a.dropped.length,
           );
       }
-      for (const sec of local)
-        sections.push({ ...sec, from: remap.get(sec.from) ?? -1, to: remap.get(sec.to) ?? -1 });
+      const built = options.builtUp ? builtUpPrefix(options.builtUp, lat, lon) : undefined;
+      for (const sec of local) {
+        const out: Section = {
+          ...sec,
+          from: remap.get(sec.from) ?? -1,
+          to: remap.get(sec.to) ?? -1,
+        };
+        if (built) {
+          const share = natureShare(built, all[sec.from]?.point ?? 0, all[sec.to]?.point ?? 0);
+          out.natureShare = share;
+          if (share < 0.5) stats.natureSections.under50++;
+          else if (share < 0.8) stats.natureSections.under80++;
+          else stats.natureSections.atLeast80++;
+        }
+        sections.push(out);
+      }
+      // Generated names from the features along the piece (one lap for a loop).
+      const { level, ...names } =
+        relationNames.nameGenerated && options.nameFeatures
+          ? generatedNames(
+              colour,
+              (rel.tags.ref ?? '').trim(),
+              lat.slice(0, m),
+              lon.slice(0, m),
+              options.nameFeatures,
+            )
+          : {
+              ...relationNames,
+              level: relationNames.nameGenerated ? ('ref' as const) : ('osm' as const),
+            };
+      stats.nameLevels[level]++;
       if (names.nameGenerated) stats.generatedNames++;
       pieces.push({
         relationId: rel.id,

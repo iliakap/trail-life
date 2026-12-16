@@ -14,9 +14,16 @@ import {
   type SourceInfo,
   type Trails,
 } from '@trail-transit/shared';
-import { ensureOsmExtract, readHikingRelations, type HikingRelationsResult } from '../osm.ts';
+import {
+  ensureOsmExtract,
+  readHikingRelations,
+  readTrailFeatures,
+  type HikingRelationsResult,
+} from '../osm.ts';
 import { assembleTrails, type AssembleResult, type TrailStats } from './assemble.ts';
 import { Dem, demSource, ensureDemTiles } from './dem.ts';
+import { BuiltUpIndex } from './landuse.ts';
+import { NameFeatureIndex } from './names.ts';
 
 export type BuildTrailsOptions = {
   /** This build run's meta: stop numbering id, stop count and coordinates. */
@@ -83,6 +90,10 @@ export async function loadTrailInputs(options: {
 }): Promise<{
   osm: HikingRelationsResult;
   dem: Dem;
+  /** Built-up land, for natureShare (DESIGN §6.4). */
+  builtUp: BuiltUpIndex;
+  /** Named features, for generated names (DESIGN §6.3). */
+  nameFeatures: NameFeatureIndex;
   sources: { osm: SourceInfo; srtm: SourceInfo };
 }> {
   const log = options.log ?? (() => undefined);
@@ -92,11 +103,14 @@ export async function loadTrailInputs(options: {
     ...(options.refresh === undefined ? {} : { refresh: options.refresh }),
   });
   const osm = await readHikingRelations(extract.path, { log });
+  const features = await readTrailFeatures(extract.path, { log });
   const demDir = join(options.cacheDir, 'dem');
   await ensureDemTiles(demDir, undefined, log);
   return {
     osm,
     dem: new Dem(demDir),
+    builtUp: new BuiltUpIndex(features.builtUp),
+    nameFeatures: new NameFeatureIndex(features),
     sources: { osm: extract.source, srtm: demSource(demDir) },
   };
 }
@@ -104,7 +118,7 @@ export async function loadTrailInputs(options: {
 export async function buildTrails(options: BuildTrailsOptions): Promise<BuildTrailsResult> {
   const t0 = performance.now();
   const log = options.log ?? (() => undefined);
-  const { osm, dem, sources } = await loadTrailInputs(options);
+  const { osm, dem, builtUp, nameFeatures, sources } = await loadTrailInputs(options);
   log(
     `OSM: ${String(osm.relations.length)} hiking relations; ${String(osm.stats.missingWays)} way members and ` +
       `${String(osm.stats.missingNodes)} nodes outside the extract, ${String(osm.stats.duplicateWays)} repeated ways`,
@@ -115,8 +129,16 @@ export async function buildTrails(options: BuildTrailsOptions): Promise<BuildTra
     dem,
     {
       log,
+      builtUp,
+      nameFeatures,
       ...(options.stopDepartures === undefined ? {} : { stopDepartures: options.stopDepartures }),
     },
+  );
+  const { nameLevels: nl, natureSections: ns } = result.stats;
+  log(
+    `trails: names ${String(nl.osm)} from OSM, generated ${String(nl.stream)} stream/valley, ` +
+      `${String(nl.peak)} peak/viewpoint, ${String(nl.settlement)} settlement, ${String(nl.ref)} ref; ` +
+      `sections by natureShare: ${String(ns.under50)} < 0.5, ${String(ns.under80)} < 0.8, ${String(ns.atLeast80)} ≥ 0.8`,
   );
   const problems = checkTrails(result.trails);
   if (problems.length > 0) throw new Error(`trails: checkTrails failed:\n${problems.join('\n')}`);

@@ -1,0 +1,55 @@
+{
+  "about": [
+    "Well-known hikes with published figures, checked against the built trails.bin.gz by build/src/trails/known-hikes.test.ts (DESIGN step 3 DoD): trail distance within ±10% and climb within ±25% of the published figure.",
+    "A hike is an OSM route relation (relationId), either whole (no from/to: the piece's length on the ground, one lap for a loop) or the stretch between the trail points nearest to `from` and `to` ([lat, lon], each must be within 500 m of the trail), walked from `from` to `to`.",
+    "climbM is the published total ascent in that direction; null when the source gives none. climbChecked: false keeps a published climb on record without checking it; the note says why.",
+    "Published climbs come from hikers' GPS tracks, which count every small rise; the build sums SRTM climb with 5 m hysteresis (DESIGN §6.5), so on routes with many small rises it counts less."
+  ],
+  "hikes": [
+    {
+      "name": "Israel National Trail, Tel Hai to Keren Naftali (INT segments 1 and 2)",
+      "relationId": 282071,
+      "from": [33.2337, 35.578],
+      "to": [33.0907, 35.5629],
+      "distanceKm": 26.5,
+      "climbM": 1081,
+      "source": "Hiking the Holyland: 'Israel Trail First Segment: Tel Hai to Yiftach' (Distance: 14.5km, Ascent: 698m), https://hikingintheholyland.com/2022/03/10/israel-trail-first-segment-tel-hai-to-yiftach/ and 'Israel Trail, Second Segment: Nekikei Yiftach to Keren Naftali' (Distance: 12km, Ascent: 383m), https://hikingintheholyland.com/2022/05/23/israel-trail-second-segment-nekikei-yiftach-to-keren-naftali/",
+      "note": "The two segments added up. Both include a short blue-trail walk to and from the Nekikei Yiftach car park, which the trail itself doesn't. from: Tel Hai (OSM place node); to: the Keren Naftali peak (OSM)."
+    },
+    {
+      "name": "Lower Nahal Amud (INT segment 8), Road 85 to Hilik's Junction",
+      "relationId": 282071,
+      "from": [32.9122, 35.4853],
+      "to": [32.8367, 35.51],
+      "distanceKm": 10.6,
+      "climbM": 159,
+      "climbChecked": false,
+      "source": "Hiking the Holyland: 'Israel Trail Section 8: Lower Nahal Amud' (Distance: 10.6 km, Ascent: 159m, one way, ending at Hilik's Junction), https://hikingintheholyland.com/2022/11/29/israel-trail-section-8-lower-nahal-amud/",
+      "note": "from: where the trail passes under Road 85 into Nahal Amud (the start of the Nahal Amud relation 5500410); to: Hilik's Junction (OSM node 4908229927). The build counts 100 m of climb (-37%). The stretch mostly descends (+4 m to -194 m) with many small rises: the raw SRTM profile every 50 m sums to 168 m, 3 m hysteresis gives 128 m, the 5 m of DESIGN §6.5 gives 100 m. Not checked until the hysteresis is settled; see the step 3 report."
+    },
+    {
+      "name": "Jerusalem Trail (whole)",
+      "relationId": 14730532,
+      "distanceKm": 39,
+      "climbM": null,
+      "source": "Hebrew Wikipedia, 'שביל ירושלים': total length 39 km (lead and infobox), https://he.wikipedia.org/wiki/שביל_ירושלים",
+      "note": "No published climb found. Before side trails (excursion and connection members) were left out of the join, the build made it a 43.7 km loop."
+    },
+    {
+      "name": "Haifa Wadis Trail (whole loop)",
+      "relationId": 3734116,
+      "distanceKm": 50,
+      "climbM": null,
+      "source": "Yarok BaLev (the trail's organisation, the relation's website tag): 'ואורכו כ-50 ק\"מ' (about 50 km), a continuous circular route, https://yarokbalev.org",
+      "note": "No published climb found."
+    },
+    {
+      "name": "Golan Trail (whole)",
+      "relationId": 568661,
+      "distanceKm": 120,
+      "climbM": null,
+      "source": "Golan tourism association (the relation's website tag): 'שביל גולן הוא כ-120 ק\"מ' (about 120 km), Mount Hermon to the Kinneret, https://tourgolan.org.il/golan-trail/",
+      "note": "No published climb found (the segment pages give lengths and difficulty only)."
+    }
+  ]
+}

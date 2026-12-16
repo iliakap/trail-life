@@ -54,23 +54,39 @@ export function fillGaps(ele: readonly number[]): number[] {
 }
 
 /**
- * Cumulative climb along `ele` with hysteresis: the reference level moves only when the
- * profile has risen or fallen by at least `hysteresisM` from it, and only rises add climb.
- * A steady climb counts in steps of at least the hysteresis (up to hysteresisM of its top may
- * be lost); wiggles smaller than the hysteresis are ignored.
+ * Cumulative climb along `ele` with hysteresis: a rise counts once the profile is at least
+ * `hysteresisM` above the lowest point since the last climb, and then counts in full, from that
+ * low point; a climb ends when the profile falls `hysteresisM` below its highest point. So
+ * wiggles smaller than the hysteresis are ignored and a real climb counts whole. (An earlier
+ * version moved a reference level in steps of the hysteresis, which lost up to hysteresisM at
+ * both the bottom and the top of every climb: on Lower Nahal Amud, a mostly descending stretch
+ * with many small rises, it counted 81 m where this counts 100 m.)
  */
 export function cumulativeClimb(
   ele: readonly number[],
   hysteresisM = CLIMB_HYSTERESIS_M,
 ): number[] {
   const out: number[] = [];
-  let ref = ele[0] ?? 0;
+  let rising = false;
+  let low = ele[0] ?? 0;
+  let high = low;
   let up = 0;
   for (const e of ele) {
-    if (e - ref >= hysteresisM) {
-      up += e - ref;
-      ref = e;
-    } else if (ref - e >= hysteresisM) ref = e;
+    if (rising) {
+      if (e > high) {
+        up += e - high;
+        high = e;
+      } else if (high - e >= hysteresisM) {
+        rising = false;
+        low = e;
+      }
+    } else if (e < low) {
+      low = e;
+    } else if (e - low >= hysteresisM) {
+      rising = true;
+      up += e - low;
+      high = e;
+    }
     out.push(up);
   }
   return out;

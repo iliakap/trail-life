@@ -8,6 +8,9 @@
 //   relations (which ways), ways (which nodes), nodes (coordinates). The result is cached next
 //   to the extract as JSON, keyed by the extract's size and mtime, so re-runs skip the parse.
 //   It's written via a temp file and rename; an unreadable cache counts as a miss.
+// - readTrailFeatures(): built-up land (for the nature score, DESIGN §6.4) and the named
+//   streams, valleys, peaks, viewpoints and settlements (for generated names, §6.3), in three
+//   more passes, cached the same way in its own file.
 import { createHash } from 'node:crypto';
 import {
   createReadStream,
@@ -211,14 +214,20 @@ type RawRelation = {
   members: { type: string; ref: number; role: string }[];
   tags?: Record<string, string>;
 };
-type RawWay = { type: 'way'; id: number; refs: number[] };
-type RawNode = { type: 'node'; id: number; lat: number; lon: number };
+type RawWay = { type: 'way'; id: number; refs: number[]; tags?: Record<string, string> };
+type RawNode = {
+  type: 'node';
+  id: number;
+  lat: number;
+  lon: number;
+  tags?: Record<string, string>;
+};
 type RawItem = RawRelation | RawWay | RawNode | { type?: undefined };
 
-/** Stream every item of a PBF through `onItem`. */
+/** Stream every item of a PBF through `onItem`. withTags: all tags, none, or these keys. */
 async function scan(
   path: string,
-  withTags: { node: boolean; way: boolean; relation: boolean },
+  withTags: { node: boolean | string[]; way: boolean | string[]; relation: boolean | string[] },
   onItem: (item: RawItem) => void,
 ): Promise<void> {
   await pipeline(
@@ -348,5 +357,267 @@ export async function readHikingRelations(
   log(
     `OSM: read ${String(relations.length)} hiking relations [${secs()} s], cached in ${cachePath}`,
   );
+  return result;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Features around the trails: built-up land (nature score, DESIGN §6.4) and named features for
+// generated trail names (DESIGN §6.3).
+
+const FEATURES_CACHE_NAME = 'israel-and-palestine-latest.features.json';
+const FEATURES_CACHE_VERSION = 1;
+
+/** `landuse` values that count as built-up land (DESIGN §6.4). */
+export const BUILT_UP_LANDUSE: ReadonlySet<string> = new Set([
+  'residential',
+  'commercial',
+  'industrial',
+  'retail',
+]);
+/**
+ * `place` values whose polygons count as built-up land (DESIGN §6.4 "place polygons"): the
+ * settlement kinds, not island, locality, region and the like.
+ */
+export const BUILT_UP_PLACE: ReadonlySet<string> = new Set([
+  'city',
+  'town',
+  'village',
+  'hamlet',
+  'suburb',
+  'quarter',
+  'neighbourhood',
+  'city_block',
+  'borough',
+]);
+/** `waterway` values used for names (DESIGN §6.3, step 1). */
+export const NAMED_WATERWAYS: ReadonlySet<string> = new Set(['stream', 'river', 'wadi']);
+/** `place` values of the settlements used for names (DESIGN §6.3 step 3, plus hamlet). */
+export const NAMED_SETTLEMENTS: ReadonlySet<string> = new Set([
+  'city',
+  'town',
+  'village',
+  'hamlet',
+  'kibbutz',
+  'moshav',
+]);
+
+/** A feature's names: `name`, and `name:he` / `name:en` when tagged. */
+export type FeatureNames = { name: string; he?: string; en?: string };
+
+/**
+ * A built-up area: a closed way, or a multipolygon relation's member ways (outer and inner, not
+ * joined into rings). Each ring is flat [lat0, lon0, lat1, lon1, …]. Together the rings of an
+ * area close up, so the even-odd rule over all their segments tells inside from outside.
+ */
+export type BuiltUpArea = { rings: number[][] };
+
+/** A named stream or valley line, flat [lat0, lon0, …] (OSM often splits one into many ways). */
+export type NamedLine = { kind: 'stream' | 'valley'; names: FeatureNames; coords: number[] };
+
+export type NamedPoint = {
+  kind: 'peak' | 'viewpoint' | 'settlement';
+  names: FeatureNames;
+  lat: number;
+  lon: number;
+};
+
+export type TrailFeatures = {
+  builtUp: BuiltUpArea[];
+  lines: NamedLine[];
+  points: NamedPoint[];
+};
+
+type Tags = Readonly<Record<string, string | undefined>>;
+
+function featureNames(tags: Tags | undefined): FeatureNames | undefined {
+  const get = (k: string) => {
+    const v = tags?.[k]?.trim();
+    return v === undefined || v === '' ? undefined : v;
+  };
+  const he = get('name:he');
+  const en = get('name:en');
+  const name = get('name') ?? he ?? en;
+  if (name === undefined) return undefined;
+  return { name, ...(he === undefined ? {} : { he }), ...(en === undefined ? {} : { en }) };
+}
+
+const isBuiltUpTags = (t: Tags | undefined) =>
+  BUILT_UP_LANDUSE.has(t?.landuse ?? '') || BUILT_UP_PLACE.has(t?.place ?? '');
+
+function lineKind(t: Tags | undefined): NamedLine['kind'] | undefined {
+  if (NAMED_WATERWAYS.has(t?.waterway ?? '')) return 'stream';
+  if (t?.natural === 'valley') return 'valley';
+  return undefined;
+}
+
+function pointKind(t: Tags | undefined): NamedPoint['kind'] | undefined {
+  if (t?.natural === 'peak') return 'peak';
+  if (t?.tourism === 'viewpoint') return 'viewpoint';
+  if (NAMED_SETTLEMENTS.has(t?.place ?? '')) return 'settlement';
+  return undefined;
+}
+
+const NAME_KEYS = ['name', 'name:he', 'name:en'];
+const FEATURE_KEYS = ['landuse', 'place', 'waterway', 'natural', ...NAME_KEYS];
+const r5 = (v: number) => Math.round(v * 1e5) / 1e5;
+
+/**
+ * Read built-up land (closed ways and multipolygon relations tagged
+ * `landuse=residential|commercial|industrial|retail` or a settlement `place`) and the named
+ * features for generated names (streams and valleys as lines, also from waterway relations;
+ * peaks, viewpoints and settlements as nodes) from an .osm.pbf, in three passes like
+ * readHikingRelations. Cached as JSON next to the extract, keyed by its size and mtime.
+ */
+export async function readTrailFeatures(
+  pbfPath: string,
+  options: { log?: Log; useCache?: boolean } = {},
+): Promise<TrailFeatures> {
+  const log = options.log ?? (() => undefined);
+  const st = statSync(pbfPath);
+  const cachePath = join(pbfPath, '..', FEATURES_CACHE_NAME);
+  const key = `${String(FEATURES_CACHE_VERSION)}:${String(st.size)}:${String(st.mtimeMs)}`;
+  const summary = (f: TrailFeatures) =>
+    `${String(f.builtUp.length)} built-up areas, ${String(f.lines.length)} named lines, ` +
+    `${String(f.points.length)} named points`;
+  if (options.useCache !== false && existsSync(cachePath)) {
+    let cached: { key: string; result: TrailFeatures } | undefined;
+    try {
+      cached = JSON.parse(readFileSync(cachePath, 'utf8')) as typeof cached;
+    } catch (e) {
+      log(`OSM features: ignoring unreadable cache ${cachePath} (${String(e)})`);
+    }
+    if (cached?.key === key) {
+      log(`OSM features: ${summary(cached.result)} from ${cachePath}`);
+      return cached.result;
+    }
+  }
+
+  const t0 = performance.now();
+  const secs = () => ((performance.now() - t0) / 1000).toFixed(1);
+  type Owner = { builtUp: boolean; line?: NamedLine['kind']; names?: FeatureNames };
+  const classify = (t: Tags | undefined, closed: boolean): Owner | undefined => {
+    const builtUp = closed && isBuiltUpTags(t);
+    const kind = lineKind(t);
+    const names = kind ? featureNames(t) : undefined;
+    if (!builtUp && !names) return undefined;
+    return { builtUp, ...(kind && names ? { line: kind, names } : {}) };
+  };
+
+  const rels: (Owner & { members: number[] })[] = [];
+  const memberWays = new Set<number>();
+  await scan(pbfPath, { node: false, way: false, relation: ['type', ...FEATURE_KEYS] }, (item) => {
+    if (item.type !== 'relation') return;
+    const t = item.tags;
+    // A waterway or valley relation (type=waterway, or a multilinestring) is fine for a line;
+    // only multipolygons are areas.
+    const owner = classify(t, t?.type === 'multipolygon');
+    if (!owner) return;
+    const members = item.members.filter((m) => m.type === 'way').map((m) => m.ref);
+    for (const w of members) memberWays.add(w);
+    rels.push({ ...owner, members });
+  });
+  log(
+    `OSM features pass 1 (relations): ${String(rels.length)} relations, ${String(memberWays.size)} member ways [${secs()} s]`,
+  );
+
+  const wayRefs = new Map<number, number[]>();
+  const ownWays: (Owner & { refs: number[] })[] = [];
+  await scan(pbfPath, { node: false, way: FEATURE_KEYS, relation: false }, (item) => {
+    if (item.type !== 'way') return;
+    if (memberWays.has(item.id)) wayRefs.set(item.id, item.refs);
+    if (!item.tags) return;
+    const closed = item.refs.length >= 4 && item.refs[0] === item.refs[item.refs.length - 1];
+    const owner = classify(item.tags, closed);
+    if (owner) ownWays.push({ ...owner, refs: item.refs });
+  });
+  // Every node needed, sorted and unique, for a binary search (a Set or Map of millions of node
+  // ids would take far more memory).
+  const all: number[] = [];
+  for (const refs of wayRefs.values()) for (const r of refs) all.push(r);
+  for (const w of ownWays) for (const r of w.refs) all.push(r);
+  const sorted = Float64Array.from(all).sort();
+  let u = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    const v = sorted[i] ?? 0;
+    if (u === 0 || v !== sorted[u - 1]) sorted[u++] = v;
+  }
+  const ids = sorted.subarray(0, u);
+  log(
+    `OSM features pass 2 (ways): ${String(wayRefs.size)} member ways, ${String(ownWays.length)} tagged ways, ` +
+      `${String(ids.length)} nodes [${secs()} s]`,
+  );
+
+  const indexOf = (id: number): number => {
+    let lo = 0;
+    let hi = ids.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const v = ids[mid] ?? 0;
+      if (v === id) return mid;
+      if (v < id) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return -1;
+  };
+  const nodeLat = new Float64Array(ids.length).fill(NaN);
+  const nodeLon = new Float64Array(ids.length).fill(NaN);
+  const points: NamedPoint[] = [];
+  await scan(
+    pbfPath,
+    { node: ['natural', 'tourism', 'place', ...NAME_KEYS], way: false, relation: false },
+    (item) => {
+      if (item.type !== 'node') return;
+      const k = indexOf(item.id);
+      if (k >= 0) {
+        nodeLat[k] = item.lat;
+        nodeLon[k] = item.lon;
+      }
+      if (!item.tags) return;
+      const kind = pointKind(item.tags);
+      const names = kind ? featureNames(item.tags) : undefined;
+      if (kind && names) points.push({ kind, names, lat: r5(item.lat), lon: r5(item.lon) });
+    },
+  );
+  log(`OSM features pass 3 (nodes): ${String(points.length)} named points [${secs()} s]`);
+
+  /** A way's coordinates, flat; nodes outside the extract are left out. */
+  const coordsOf = (refs: readonly number[]): number[] => {
+    const out: number[] = [];
+    for (const r of refs) {
+      const k = indexOf(r);
+      if (k < 0) continue;
+      const la = nodeLat[k] ?? NaN;
+      if (Number.isNaN(la)) continue;
+      out.push(r5(la), r5(nodeLon[k] ?? NaN));
+    }
+    return out;
+  };
+  const builtUp: BuiltUpArea[] = [];
+  const lines: NamedLine[] = [];
+  const add = (owner: Owner, rings: number[][]) => {
+    if (rings.length === 0) return;
+    if (owner.builtUp) builtUp.push({ rings });
+    if (owner.line && owner.names)
+      for (const coords of rings) lines.push({ kind: owner.line, names: owner.names, coords });
+  };
+  for (const w of ownWays)
+    add(
+      w,
+      [coordsOf(w.refs)].filter((c) => c.length >= 4),
+    );
+  for (const r of rels)
+    add(
+      r,
+      r.members
+        .map((m) => wayRefs.get(m))
+        .filter((refs): refs is number[] => refs !== undefined)
+        .map(coordsOf)
+        .filter((c) => c.length >= 4),
+    );
+  const result: TrailFeatures = { builtUp, lines, points };
+  const tmp = `${cachePath}.${String(process.pid)}.tmp`;
+  await writeFile(tmp, JSON.stringify({ key, result }));
+  renameSync(tmp, cachePath);
+  log(`OSM features: ${summary(result)} [${secs()} s], cached in ${cachePath}`);
   return result;
 }

@@ -1,12 +1,33 @@
-// Piece names and colours from a relation's tags (DESIGN §6.3, MVP cut of step 3).
+// Piece names and colours (DESIGN §6.3).
 //
 // - name: OSM `name`, else `name:he`, else `name:en` (all real names, not generated).
 // - nameEn: OSM `name:en` when present; otherwise left out and the UI falls back to `name`.
-// - With none of them: fallbackTrailName(colour, ref) in both languages, both flagged as
-//   generated. No names made from nearby features yet (post-MVP).
+// - With none of them the name is generated, in Hebrew and English, both flagged as generated
+//   (generatedNames(), from the piece's geometry and the named features near it, osm.ts
+//   readTrailFeatures). The recipe, in order:
+//     1. "<Colour> trail · <stream or valley>": the named stream or valley within STREAM_NEAR_M
+//        of the most of the piece's points, if that's at least STREAM_MIN_SHARE of them;
+//     2. "<Colour> trail · <peak or viewpoint>": the nearest named one within PEAK_NEAR_M;
+//     3. "<Colour> trail near <settlement>": the nearest settlement within SETTLEMENT_NEAR_M;
+//     4. "<Colour> trail #<ref>" (fallbackTrailName), also when no features are given.
+//   The Hebrew name uses the feature's `name:he`, the English one its `name:en`, each falling
+//   back to `name`. Every generated name starts with fallbackTrailName(colour, "").
 import { fallbackTrailName, type TrailPiece } from '@trail-transit/shared';
+import type { FeatureNames, NamedLine, NamedPoint } from '../osm.ts';
 
 type Tags = Readonly<Record<string, string | undefined>>;
+
+/** Recipe step 1: a stream or valley this close to a point runs along it there, meters. */
+export const STREAM_NEAR_M = 300;
+/** Recipe step 1: the share of the piece's points it must run along. */
+export const STREAM_MIN_SHARE = 0.3;
+/** Recipe step 2: the farthest peak or viewpoint, meters from the piece. */
+export const PEAK_NEAR_M = 1000;
+/**
+ * Recipe step 3: the farthest settlement, meters from the piece. Beyond it (open desert) the
+ * name falls back to the ref: "near" a place 20 km away would mislead.
+ */
+export const SETTLEMENT_NEAR_M = 10_000;
 
 /**
  * The trail-marking colour: the waycolor (first field) of `osmc:symbol`, else the `colour`
@@ -27,14 +48,18 @@ export type PieceNames = Pick<TrailPiece, 'name' | 'nameGenerated' | 'nameEnGene
   nameEn?: string;
 };
 
-/** Is `name` of the form fallbackTrailName() makes for this colour (any ref)? */
+/** Which recipe step made a name ('osm': not generated). */
+export type NameLevel = 'osm' | 'stream' | 'peak' | 'settlement' | 'ref';
+
+/** Is `name` exactly the plain fallback form for this colour (any ref)? */
 function isFallbackForm(name: string, base: string): boolean {
   return name === base || name.startsWith(`${base} #`);
 }
 
 /**
- * Check every piece's names: non-empty, and generated exactly when it has the fallback form
- * (MVP: the only generated names). Returns a list of problems, empty when fine.
+ * Check every piece's names: non-empty; a generated name and its English one start with the
+ * colour's "<Colour> trail" and come together; an OSM name isn't in the fallback form.
+ * Returns a list of problems, empty when fine.
  */
 export function namingProblems(pieces: readonly TrailPiece[]): string[] {
   const problems: string[] = [];
@@ -42,20 +67,25 @@ export function namingProblems(pieces: readonly TrailPiece[]): string[] {
     const where = `piece ${String(i)} (relation ${String(p.relationId)})`;
     if (p.name.trim() === '') problems.push(`${where}: empty name`);
     const base = fallbackTrailName(p.colour, '');
-    const looksGenerated = isFallbackForm(p.name, base.name);
-    if (p.nameGenerated !== looksGenerated)
-      problems.push(`${where}: "${p.name}" has nameGenerated=${String(p.nameGenerated)}`);
-    if (p.nameGenerated && !(p.nameEn !== undefined && p.nameEnGenerated))
-      problems.push(`${where}: generated name without a generated English name`);
+    if (p.nameGenerated) {
+      if (!p.name.startsWith(base.name))
+        problems.push(`${where}: generated "${p.name}" doesn't start with "${base.name}"`);
+      if (!(p.nameEn !== undefined && p.nameEnGenerated))
+        problems.push(`${where}: generated name without a generated English name`);
+    } else if (isFallbackForm(p.name, base.name)) {
+      problems.push(`${where}: "${p.name}" looks generated but has nameGenerated=false`);
+    }
     if (p.nameEn !== undefined) {
-      const enLooksGenerated = isFallbackForm(p.nameEn, base.nameEn);
-      if (p.nameEnGenerated !== enLooksGenerated)
-        problems.push(`${where}: "${p.nameEn}" has nameEnGenerated=${String(p.nameEnGenerated)}`);
+      if (p.nameEnGenerated && !p.nameEn.startsWith(base.nameEn))
+        problems.push(`${where}: generated "${p.nameEn}" doesn't start with "${base.nameEn}"`);
+      if (!p.nameEnGenerated && isFallbackForm(p.nameEn, base.nameEn))
+        problems.push(`${where}: "${p.nameEn}" looks generated but has nameEnGenerated=false`);
     }
   });
   return problems;
 }
 
+/** The OSM names of a relation, or the plain fallback "<Colour> trail #<ref>" (generated). */
 export function pieceNames(tags: Tags): PieceNames {
   const name = tag(tags, 'name') ?? tag(tags, 'name:he') ?? tag(tags, 'name:en');
   const nameEn = tag(tags, 'name:en');
@@ -71,4 +101,219 @@ export function pieceNames(tags: Tags): PieceNames {
     nameEn: fallback.nameEn,
     nameEnGenerated: true,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Generated names from nearby features
+
+const M_PER_DEG_LAT = 110_540;
+const M_PER_DEG_LON_EQ = 111_320;
+/** Grid cell for stream segments, degrees (≥ STREAM_NEAR_M in both directions at 29–34° N). */
+const LINE_CELL_DEG = 0.005;
+const cellKey = (i: number, j: number) => i * 100_000 + j;
+
+/** Distance from point p to segment a–b, meters (flat earth around p). */
+function segmentDistanceM(
+  pLat: number,
+  pLon: number,
+  aLat: number,
+  aLon: number,
+  bLat: number,
+  bLon: number,
+): number {
+  const kx = M_PER_DEG_LON_EQ * Math.cos((pLat * Math.PI) / 180);
+  const ax = (aLon - pLon) * kx;
+  const ay = (aLat - pLat) * M_PER_DEG_LAT;
+  const dx = (bLon - pLon) * kx - ax;
+  const dy = (bLat - pLat) * M_PER_DEG_LAT - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+  return Math.hypot(ax + t * dx, ay + t * dy);
+}
+
+function pointDistanceM(aLat: number, aLon: number, bLat: number, bLon: number): number {
+  const kx = M_PER_DEG_LON_EQ * Math.cos((((aLat + bLat) / 2) * Math.PI) / 180);
+  return Math.hypot((aLon - bLon) * kx, (aLat - bLat) * M_PER_DEG_LAT);
+}
+
+/** Named streams, valleys, peaks, viewpoints and settlements, indexed for generatedNames(). */
+export class NameFeatureIndex {
+  /** One entry per distinct stream or valley name (its ways merged). */
+  private readonly lineNames: FeatureNames[] = [];
+  /** Segments, flat [lat1, lon1, lat2, lon2, …], and the lineNames index of each. */
+  private readonly seg: Float64Array;
+  private readonly segFeature: Uint32Array;
+  private readonly lineGrid = new Map<number, number[]>();
+  private readonly peaks: NamedPoint[];
+  private readonly settlements: NamedPoint[];
+
+  constructor(features: { lines: readonly NamedLine[]; points: readonly NamedPoint[] }) {
+    const byName = new Map<string, number>();
+    const seg: number[] = [];
+    const segFeature: number[] = [];
+    for (const l of features.lines) {
+      let f = byName.get(l.names.name);
+      if (f === undefined) {
+        f = this.lineNames.length;
+        byName.set(l.names.name, f);
+        this.lineNames.push(l.names);
+      }
+      for (let i = 0; i + 3 < l.coords.length; i += 2) {
+        const s = segFeature.length;
+        const c = l.coords;
+        const [la1, lo1, la2, lo2] = [c[i] ?? 0, c[i + 1] ?? 0, c[i + 2] ?? 0, c[i + 3] ?? 0];
+        seg.push(la1, lo1, la2, lo2);
+        segFeature.push(f);
+        const i0 = Math.floor(Math.min(la1, la2) / LINE_CELL_DEG);
+        const i1 = Math.floor(Math.max(la1, la2) / LINE_CELL_DEG);
+        const j0 = Math.floor(Math.min(lo1, lo2) / LINE_CELL_DEG);
+        const j1 = Math.floor(Math.max(lo1, lo2) / LINE_CELL_DEG);
+        for (let ci = i0; ci <= i1; ci++)
+          for (let cj = j0; cj <= j1; cj++) {
+            const key = cellKey(ci, cj);
+            const list = this.lineGrid.get(key);
+            if (list) list.push(s);
+            else this.lineGrid.set(key, [s]);
+          }
+      }
+    }
+    this.seg = Float64Array.from(seg);
+    this.segFeature = Uint32Array.from(segFeature);
+    this.peaks = features.points.filter((p) => p.kind === 'peak' || p.kind === 'viewpoint');
+    this.settlements = features.points.filter((p) => p.kind === 'settlement');
+  }
+
+  /**
+   * Recipe step 1: the stream or valley within STREAM_NEAR_M of the most points, if that's at
+   * least STREAM_MIN_SHARE of them (ties: the smaller mean distance over those points).
+   */
+  streamAlong(lat: ArrayLike<number>, lon: ArrayLike<number>): FeatureNames | undefined {
+    const n = lat.length;
+    if (n === 0) return undefined;
+    const count = new Map<number, number>();
+    const sum = new Map<number, number>();
+    const nearest = new Map<number, number>();
+    for (let k = 0; k < n; k++) {
+      const pLat = lat[k] ?? 0;
+      const pLon = lon[k] ?? 0;
+      const ci = Math.floor(pLat / LINE_CELL_DEG);
+      const cj = Math.floor(pLon / LINE_CELL_DEG);
+      nearest.clear();
+      for (let di = -1; di <= 1; di++)
+        for (let dj = -1; dj <= 1; dj++) {
+          const list = this.lineGrid.get(cellKey(ci + di, cj + dj));
+          if (!list) continue;
+          for (const s of list) {
+            const d = segmentDistanceM(
+              pLat,
+              pLon,
+              this.seg[4 * s] ?? 0,
+              this.seg[4 * s + 1] ?? 0,
+              this.seg[4 * s + 2] ?? 0,
+              this.seg[4 * s + 3] ?? 0,
+            );
+            if (d > STREAM_NEAR_M) continue;
+            const f = this.segFeature[s] ?? 0;
+            const prev = nearest.get(f);
+            if (prev === undefined || d < prev) nearest.set(f, d);
+          }
+        }
+      for (const [f, d] of nearest) {
+        count.set(f, (count.get(f) ?? 0) + 1);
+        sum.set(f, (sum.get(f) ?? 0) + d);
+      }
+    }
+    let best = -1;
+    let bestCount = 0;
+    let bestMean = Infinity;
+    for (const [f, c] of count) {
+      const mean = (sum.get(f) ?? 0) / c;
+      if (c > bestCount || (c === bestCount && mean < bestMean)) {
+        best = f;
+        bestCount = c;
+        bestMean = mean;
+      }
+    }
+    return best >= 0 && bestCount >= STREAM_MIN_SHARE * n ? this.lineNames[best] : undefined;
+  }
+
+  /** The point feature nearest to the piece within maxM, if any. */
+  private nearestPoint(
+    candidates: readonly NamedPoint[],
+    lat: ArrayLike<number>,
+    lon: ArrayLike<number>,
+    maxM: number,
+  ): FeatureNames | undefined {
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    for (let k = 0; k < lat.length; k++) {
+      const la = lat[k] ?? 0;
+      const lo = lon[k] ?? 0;
+      minLat = Math.min(minLat, la);
+      maxLat = Math.max(maxLat, la);
+      minLon = Math.min(minLon, lo);
+      maxLon = Math.max(maxLon, lo);
+    }
+    const dLat = maxM / M_PER_DEG_LAT;
+    const dLon = maxM / (M_PER_DEG_LON_EQ * Math.cos((maxLat * Math.PI) / 180));
+    let best: NamedPoint | undefined;
+    let bestD = maxM;
+    for (const p of candidates) {
+      if (p.lat < minLat - dLat || p.lat > maxLat + dLat) continue;
+      if (p.lon < minLon - dLon || p.lon > maxLon + dLon) continue;
+      for (let k = 0; k < lat.length; k++) {
+        const d = pointDistanceM(lat[k] ?? 0, lon[k] ?? 0, p.lat, p.lon);
+        if (d <= bestD) {
+          bestD = d;
+          best = p;
+        }
+      }
+    }
+    return best?.names;
+  }
+
+  /** Recipe step 2: the nearest named peak or viewpoint within PEAK_NEAR_M. */
+  peakNear(lat: ArrayLike<number>, lon: ArrayLike<number>): FeatureNames | undefined {
+    return this.nearestPoint(this.peaks, lat, lon, PEAK_NEAR_M);
+  }
+
+  /** Recipe step 3: the nearest settlement within SETTLEMENT_NEAR_M. */
+  settlementNear(lat: ArrayLike<number>, lon: ArrayLike<number>): FeatureNames | undefined {
+    return this.nearestPoint(this.settlements, lat, lon, SETTLEMENT_NEAR_M);
+  }
+}
+
+/**
+ * A generated name for an unnamed piece (the recipe in the header), in Hebrew and English, both
+ * flagged as generated. `lat` / `lon`: the piece's points (one lap for a loop).
+ */
+export function generatedNames(
+  colour: string,
+  ref: string,
+  lat: ArrayLike<number>,
+  lon: ArrayLike<number>,
+  index: NameFeatureIndex,
+): PieceNames & { level: NameLevel } {
+  const base = fallbackTrailName(colour, '');
+  const he = (f: FeatureNames) => f.he ?? f.name;
+  const en = (f: FeatureNames) => f.en ?? f.name;
+  const make = (level: NameLevel, name: string, nameEn: string) => ({
+    name,
+    nameGenerated: true,
+    nameEn,
+    nameEnGenerated: true,
+    level,
+  });
+  const stream = index.streamAlong(lat, lon);
+  if (stream)
+    return make('stream', `${base.name} · ${he(stream)}`, `${base.nameEn} · ${en(stream)}`);
+  const peak = index.peakNear(lat, lon);
+  if (peak) return make('peak', `${base.name} · ${he(peak)}`, `${base.nameEn} · ${en(peak)}`);
+  const place = index.settlementNear(lat, lon);
+  if (place)
+    return make('settlement', `${base.name} ליד ${he(place)}`, `${base.nameEn} near ${en(place)}`);
+  const fallback = fallbackTrailName(colour, ref);
+  return make('ref', fallback.name, fallback.nameEn);
 }
