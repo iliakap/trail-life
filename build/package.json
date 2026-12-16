@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p .",
+    "build:data": "node src/main.ts",
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
