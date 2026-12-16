@@ -186,6 +186,19 @@ describe.skipIf(!hasData)('detail view on real data', () => {
             );
           expect(len * 1000, label).toBeGreaterThan(x.trailM * 0.9 - 200);
           expect(len * 1000, label).toBeLessThan(x.trailM * 1.02 + 200);
+          // The line runs from the first access point to the last, whichever way along the piece.
+          const sec = trails.trails.sections[x.section];
+          const from = sec && trails.trails.accessPoints[sec.from];
+          const to = sec && trails.trails.accessPoints[sec.to];
+          const pts = from && trails.trails.pieces[from.piece]?.points;
+          expect([g.line[0], g.line[1]], label).toEqual([
+            pts?.lat[from?.point ?? -1],
+            pts?.lon[from?.point ?? -1],
+          ]);
+          expect([g.line[g.line.length - 2], g.line[g.line.length - 1]], label).toEqual([
+            pts?.lat[to?.point ?? -1],
+            pts?.lon[to?.point ?? -1],
+          ]);
           expect(g.stops.length, label).toBe(new Set(wanted).size);
         }
       }

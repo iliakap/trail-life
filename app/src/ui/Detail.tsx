@@ -9,6 +9,7 @@ import { detailModel, googleMapsLink, type LatLon, type Step } from './detail.ts
 import { clock, duration, km } from './format.ts';
 import { stopLabel } from './legs.ts';
 import { TrailName } from './TrailName.tsx';
+import { Warnings } from './Warnings.tsx';
 
 // MapLibre is large: its own chunk, fetched when a detail view opens.
 const MapView = lazy(() => import('./MapView.tsx'));
@@ -43,6 +44,7 @@ export function Detail({
   hit,
   family,
   origin,
+  date,
   onBack,
   onSwitch,
 }: {
@@ -52,6 +54,8 @@ export function Detail({
   /** The result's best section of this trail first, then its other options. */
   family: SearchHit[];
   origin: LatLon;
+  /** The service day of the result. */
+  date: string;
   onBack: () => void;
   onSwitch: (section: number) => void;
 }) {
@@ -94,6 +98,8 @@ export function Detail({
         {t('results.hike', { d: duration(hit.hikeMinutes) })}
         {hit.isLoop && <> · {t('results.lap', { km: km(hit.pieceLengthM) })}</>}
       </p>
+
+      <Warnings hit={hit} date={date} />
 
       <div className="map-box">
         {geo.status === 'ready' && (

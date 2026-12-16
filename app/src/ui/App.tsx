@@ -79,6 +79,12 @@ function findHit(
   return undefined;
 }
 
+/** Drop a `#hike=` hash (a stale one from a reload, or one from before a new search). */
+function clearHash(): void {
+  if (hashSection() !== undefined)
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+}
+
 export function App() {
   const [attempt, setAttempt] = useState(0);
   const [mstate, setMstate] = useState<ManifestState>({ status: 'loading' });
@@ -89,7 +95,7 @@ export function App() {
   const [origin, setOrigin] = useState<Origin>();
   const [search, setSearch] = useState<SearchState>({ status: 'idle' });
   // Only the newest search's answer is shown, and only for the date chosen now.
-  const [openSection, setOpenSection] = useState(hashSection);
+  const [openSection, setOpenSection] = useState<number | undefined>(undefined);
   // True when this page itself pushed the hash, so "back" can go back in history.
   const pushed = useRef(false);
   const listScroll = useRef(0);
@@ -105,6 +111,11 @@ export function App() {
     return () => {
       window.removeEventListener('hashchange', onHash);
     };
+  }, []);
+  // A hash left from an earlier visit opens nothing: the detail view needs a result, and only a
+  // click (or back/forward within this page) may open it.
+  useEffect(() => {
+    clearHash();
   }, []);
   const openDetail = useCallback((section: number) => {
     listScroll.current = window.scrollY;
@@ -189,6 +200,8 @@ export function App() {
 
   const runSearch = () => {
     if (!client || !origin || departure === undefined) return;
+    clearHash();
+    setOpenSection(undefined);
     const nowAtSearch = date === today() ? nowMinutes() : -1;
     const params: SearchParams = {
       date,
@@ -238,6 +251,7 @@ export function App() {
             hit={shown.hit}
             family={shown.family}
             origin={search.origin}
+            date={search.result.date}
             onBack={closeDetail}
             onSwitch={switchDetail}
           />

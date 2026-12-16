@@ -15,7 +15,7 @@ import { mapPaths, type LatLon } from './detail.ts';
 maplibregl.setWorkerUrl(workerUrl);
 
 export const TILE_ATTRIBUTION =
-  '© OpenStreetMap contributors, SRTM | Map style: © OpenTopoMap (CC-BY-SA)';
+  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>, SRTM | Map style: © <a href="https://opentopomap.org" target="_blank" rel="noopener noreferrer">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener noreferrer">CC-BY-SA</a>)';
 
 const STYLE: StyleSpecification = {
   version: 8,

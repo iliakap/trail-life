@@ -3,8 +3,8 @@ import { weekdayOf } from '@trail-transit/shared';
 import { t, type MessageKey } from '../i18n.ts';
 import type { Relaxation, SearchHit, SearchLeg, SearchResult } from '../protocol.ts';
 import { clock, duration, km } from './format.ts';
-import { shabbatCheck } from './shabbat.ts';
 import { lineLabel } from './legs.ts';
+import { Warnings } from './Warnings.tsx';
 import { TrailName } from './TrailName.tsx';
 
 /** Line labels in travel order: "405", or "Train" for rail (their names are long Hebrew). */
@@ -29,14 +29,6 @@ function Hit({
   result: SearchResult;
   onOpen: (section: number) => void;
 }) {
-  const departures = (legs: SearchLeg[]) =>
-    legs.flatMap((l) => (l.kind === 'ride' ? [l.departure] : []));
-  const caution = shabbatCheck(
-    result.date,
-    weekdayOf(result.date),
-    departures(h.legsOut),
-    departures(h.legsBack),
-  );
   const open = () => {
     onOpen(h.section);
   };
@@ -80,20 +72,7 @@ function Hit({
         <div className="hit-lines">
           <bdi>{t('results.lines', { out: lines(h.legsOut), back: lines(h.legsBack) })}</bdi>
         </div>
-        {h.lastBusWarning && (
-          <div className="hit-warn">
-            {t(h.isFriday ? 'results.lastBusShabbat' : 'results.lastBus', {
-              time: clock(h.lastRideHome),
-            })}
-          </div>
-        )}
-        {caution !== undefined && (
-          <div className="hit-warn">
-            {t(caution.kind === 'ends' ? 'results.checkRuns' : 'results.checkRunsStarts', {
-              time: clock(caution.time),
-            })}
-          </div>
-        )}
+        <Warnings hit={h} date={result.date} />
         <div className="hit-more" aria-hidden="true">
           {t('results.openDetails')} ›
         </div>
