@@ -73,6 +73,21 @@ export type {
   SearchWalkLeg,
 } from '@trail-transit/shared';
 
+/**
+ * What the detail view's map needs for one section (read-only geometry, made in the worker so
+ * the trail points never cross threads).
+ */
+export type SectionGeometry = {
+  section: number;
+  /**
+   * The hike's polyline in walking direction, lat, lon, lat, lon, ... (for a loop's seam
+   * section, the points across the point where the stored line starts).
+   */
+  line: Float64Array;
+  /** Coordinates of the asked-for stops. */
+  stops: { stop: number; lat: number; lon: number }[];
+};
+
 export type WorkerErrorInfo = { kind: ErrorKind; message: string };
 
 /**
@@ -84,11 +99,14 @@ export type WorkerRequest =
   /** Must be the first message. The worker resolves every file path against `manifestUrl`. */
   | { type: 'init'; manifestUrl: string; manifest: Manifest; verifyHashes: boolean }
   | { type: 'load'; id: number; date: string }
-  | { type: 'search'; id: number; params: SearchParams };
+  | { type: 'search'; id: number; params: SearchParams }
+  /** The geometry of `section` and the coordinates of `stops` (stop numbers). Never skipped. */
+  | { type: 'sectionGeometry'; id: number; section: number; stops: number[] };
 
 /** Worker -> main thread. */
 export type WorkerResponse =
   | { type: 'progress'; id: number; progress: LoadProgress }
   | { type: 'loaded'; id: number; summary: LoadSummary }
   | { type: 'searchResult'; id: number; result: SearchResult }
+  | { type: 'sectionGeometry'; id: number; geometry: SectionGeometry }
   | { type: 'error'; id: number; error: WorkerErrorInfo };
