@@ -58,6 +58,13 @@ for (const mode of modes) {
       `sections ${tm.sections.toFixed(1)}, results ${tm.results.toFixed(1)})`,
   );
 }
+
+// An earlier "home by" should never find more.
+const sweep = [null, 24, 23, 22, 21, 20, 19, 18, 17, 16].map((h) => {
+  const r = searchHikes(ctx, h === null ? params : { ...params, homeBy: h * 60 });
+  return `${h === null ? 'none' : `${String(h)}:00`} ${String(r.feasibleSections)}/${String(r.feasiblePieces)}`;
+});
+console.log(`home by (sections/pieces): ${sweep.join(', ')}`);
 // Without a transport limit, for scale.
 const free = searchHikes(ctx, { ...params, maxTransportMinutes: 100000 });
 console.log(

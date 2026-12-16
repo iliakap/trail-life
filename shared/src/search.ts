@@ -7,10 +7,11 @@
 // 1. Origin stops: every stop within ORIGIN_RADIUS_M of the origin, with its walk.
 // 2. Forward RAPTOR from them at the earliest departure, backward RAPTOR to them by the
 //    "home by" time (default: the last time in the day file), up to 4 rides, 2 min transfers.
-//    Backward also runs to a few earlier deadlines (searchRuns()).
-// 3. Per stop, pick the journey to use (chooseJourneys): over the ride counts k whose journey
-//    is within the transport limit, the fastest, or one with fewer rides when it's at most
-//    FEWER_RIDES_SLACK_MINUTES worse; then the best over the runs (mergeChoices).
+//    Backward also runs to every whole hour before that, down to 14:00 (searchRuns()).
+// 3. Per stop, pick the journey that decides feasibility (chooseJourneys): over the ride
+//    counts k whose journey is within the transport limit, the fastest; then the best over the
+//    runs (mergeChoices). A journey with fewer rides at most FEWER_RIDES_SLACK_MINUTES slower is
+//    preferred only for the results shown, and only where the hike still fits (step 6).
 //    The transport limit can't be checked on RAPTOR's best label alone: best − home is the
 //    duration of the earliest-arrival journey, which boards the earliest vehicle on every leg
 //    and may then wait at a change, and a journey with more rides can be faster but over the
@@ -89,15 +90,22 @@ export type TransportLimitMode = 'best' | 'anyRides' | 'tightened' | 'extraRuns'
  * Azrieli, a run an hour later found more sections but no more pieces, for ~20 ms.
  */
 export const EXTRA_DEPARTURE_OFFSETS: readonly number[] = [];
-/** Extra backward runs: these deadlines, when well before "home by" ('extraRuns'). */
-export const EXTRA_DEADLINES: readonly number[] = [22 * 60, 19 * 60, 16 * 60];
+/**
+ * Extra backward runs ('extraRuns'): every whole hour before "home by", from at most this
+ * (the latest "home by" the form offers)...
+ */
+export const EXTRA_DEADLINE_LATEST = 24 * 60;
+/** ...down to this (or the earliest departure + the shortest hike, if later). */
+export const EXTRA_DEADLINE_EARLIEST = 14 * 60;
 
 /**
  * The departures and deadlines RAPTOR runs from/to. The first of each is the search's own
- * (earliest departure, home by). With 'extraRuns', also the EXTRA_DEADLINES (22:00, 19:00,
- * 16:00) that are at least an hour before "home by" and leave time for the shortest hike: an
- * earlier deadline finds journeys home within the transport limit where the last one of the
- * day is slow (night services, long waits).
+ * (earliest departure, home by). With 'extraRuns', also every whole hour before "home by"
+ * from 24:00 at the latest down to 14:00 (or the earliest departure + the shortest hike, if
+ * later): an earlier deadline finds journeys home within the transport limit where the last
+ * one of the day is slow (night services, long waits). Every whole hour, so that the runs of
+ * an earlier "home by" on the hour are a subset of those of a later one: asking to be home
+ * earlier never finds more hikes. Each run costs about 25 ms in Node (Azrieli).
  */
 export function searchRuns(
   params: SearchParams,
@@ -106,13 +114,11 @@ export function searchRuns(
 ): { departures: number[]; deadlines: number[] } {
   const d0 = params.earliestDeparture;
   if (mode !== 'extraRuns') return { departures: [d0], deadlines: [homeBy] };
-  return {
-    departures: [d0, ...EXTRA_DEPARTURE_OFFSETS.map((m) => d0 + m)],
-    deadlines: [
-      homeBy,
-      ...EXTRA_DEADLINES.filter((d) => d <= homeBy - 60 && d > d0 + params.hikeMinutes.min),
-    ],
-  };
+  const deadlines = [homeBy];
+  const lowest = Math.max(EXTRA_DEADLINE_EARLIEST, d0 + params.hikeMinutes.min);
+  const top = Math.min(EXTRA_DEADLINE_LATEST, homeBy - 1);
+  for (let d = Math.floor(top / 60) * 60; d >= lowest; d -= 60) deadlines.push(d);
+  return { departures: [d0, ...EXTRA_DEPARTURE_OFFSETS.map((m) => d0 + m)], deadlines };
 }
 
 export type SearchOptions = {
@@ -220,6 +226,11 @@ export type SearchHit = {
   lastRideHome: number;
   /** Home arrival when taking lastRideHome (ridesBack = 0: walking home straight away). */
   homeArrival: number;
+  /**
+   * Home arrival (≈) when leaving the end stop as soon as the hike is done (arriveEnd), on the
+   * same lines as legsBack, each on the earliest trip that connects. ≤ homeArrival.
+   */
+  homeIfLeaveAfterHike: number;
   /** lastRideHome − arriveEnd, minutes (≥ 0). */
   margin: number;
   /** Transport minutes: arriveStart − leaveHome; homeArrival − lastRideHome (ridesBack = 0: the walk). */
@@ -567,10 +578,42 @@ export function mergeChoices(
   }
 }
 
+/** A journey to a stop: its ride count, its time at the stop and its home time. */
+export type JourneyOption = { rides: number; time: number; home: number };
+
 /**
- * For each of `stops`, the journey to use: over the ride counts whose journey is within
- * `limit` transport minutes (per `mode`), the fastest, or the fewest rides within
- * FEWER_RIDES_SLACK_MINUTES of it.
+ * The journeys at stop `s` (one per ride count that improves on fewer rides, fewest rides
+ * first) whose transport time is within `limit`: measured after tightening, or as found with
+ * mode 'anyRides'.
+ */
+export function journeyOptions(
+  ix: TimetableIndex,
+  r: RaptorResult,
+  s: number,
+  originWalk: Int32Array,
+  limit: number,
+  mode: TransportLimitMode,
+  transferMinutes = DEFAULT_TRANSFER_MINUTES,
+): JourneyOption[] {
+  const out: JourneyOption[] = [];
+  const fwd = r.direction === 'forward';
+  for (let k = 0; k < r.rounds.length; k++) {
+    const t = r.rounds[k]![s]!;
+    if (t === r.unreached || (k > 0 && t === r.rounds[k - 1]![s])) continue;
+    let h = r.homeRounds[k]![s]!;
+    if (mode !== 'anyRides' && k > 0) h = tightenedHome(ix, r, s, k, originWalk, transferMinutes);
+    if (fwd ? t - h > limit : h - t > limit) continue;
+    out.push({ rides: k, time: t, home: h });
+  }
+  return out;
+}
+
+/**
+ * For each of `stops`, the journey that decides feasibility: the fastest within `limit`
+ * transport minutes (per `mode`), fewer rides on a tie. (Preferring fewer rides when a little
+ * slower is done per result in buildHit, only where the hike still fits.) With `beat`, stops
+ * where this run can't do better than `beat` are skipped (left unreached), which saves the
+ * tightening when merging several runs.
  */
 export function chooseJourneys(
   ix: TimetableIndex,
@@ -580,20 +623,19 @@ export function chooseJourneys(
   limit: number,
   mode: TransportLimitMode,
   transferMinutes = DEFAULT_TRANSFER_MINUTES,
+  beat?: StopChoice,
 ): StopChoice {
   const S = ix.tt.stopCount;
   const fwd = r.direction === 'forward';
   const time = new Int32Array(S).fill(r.unreached);
   const rides = new Int8Array(S).fill(-1);
   const home = new Int32Array(S).fill(r.unreached);
-  const K = r.rounds.length;
-  const okTime = new Int32Array(K);
-  const okHome = new Int32Array(K);
-  const ok = new Uint8Array(K);
   for (let i = 0; i < stops.length; i++) {
     const s = stops[i]!;
     const bestT = r.best[s]!;
     if (bestT === r.unreached) continue;
+    if (beat && beat.rides[s]! >= 0 && (fwd ? bestT > beat.time[s]! : bestT < beat.time[s]!))
+      continue;
     if (mode === 'best') {
       const h = r.home[s]!;
       if (fwd ? bestT - h > limit : h - bestT > limit) continue;
@@ -602,32 +644,12 @@ export function chooseJourneys(
       rides[s] = r.rounds.findIndex((l) => l[s] === bestT);
       continue;
     }
-    let found = false;
-    let bestOk = 0;
-    for (let k = 0; k < K; k++) {
-      ok[k] = 0;
-      const t = r.rounds[k]![s]!;
-      if (t === r.unreached || (k > 0 && t === r.rounds[k - 1]![s])) continue;
-      let h = r.homeRounds[k]![s]!;
-      if (mode !== 'anyRides' && k > 0) h = tightenedHome(ix, r, s, k, originWalk, transferMinutes);
-      if (fwd ? t - h > limit : h - t > limit) continue;
-      ok[k] = 1;
-      okTime[k] = t;
-      okHome[k] = h;
-      if (!found || (fwd ? t < bestOk : t > bestOk)) bestOk = t;
-      found = true;
-    }
-    if (!found) continue;
-    for (let k = 0; k < K; k++) {
-      if (!ok[k]) continue;
-      const t = okTime[k]!;
-      if (fwd ? t <= bestOk + FEWER_RIDES_SLACK_MINUTES : t >= bestOk - FEWER_RIDES_SLACK_MINUTES) {
-        time[s] = t;
-        home[s] = okHome[k]!;
-        rides[s] = k;
-        break;
-      }
-    }
+    // The last option is the fastest (each improves on fewer rides).
+    const o = journeyOptions(ix, r, s, originWalk, limit, mode, transferMinutes).at(-1);
+    if (!o) continue;
+    time[s] = o.time;
+    home[s] = o.home;
+    rides[s] = o.rides;
   }
   return { time, rides, home, run: new Uint8Array(S) };
 }
@@ -736,7 +758,7 @@ export function searchHikes(
     outs.push(r);
     timings.raptor += now() - t;
     t = now();
-    const c = chooseJourneys(ix, r, prep.accessStops, originWalk, limit, mode, transfer);
+    const c = chooseJourneys(ix, r, prep.accessStops, originWalk, limit, mode, transfer, fwd);
     if (fwd) mergeChoices(fwd, c, outs.length - 1, prep.accessStops, true);
     else fwd = c;
     timings.choose += now() - t;
@@ -752,7 +774,7 @@ export function searchHikes(
     backs.push(r);
     timings.raptor += now() - t;
     t = now();
-    const c = chooseJourneys(ix, r, prep.accessStops, originWalk, limit, mode, transfer);
+    const c = chooseJourneys(ix, r, prep.accessStops, originWalk, limit, mode, transfer, bwd);
     if (bwd) mergeChoices(bwd, c, backs.length - 1, prep.accessStops, false);
     else bwd = c;
     timings.choose += now() - t;
@@ -809,6 +831,8 @@ export function searchHikes(
       originWalk,
       near,
       transfer,
+      limit,
+      mode,
       section: i,
       fi,
       ti,
@@ -840,6 +864,8 @@ type HitInput = {
   originWalk: Int32Array;
   near: readonly { stop: number; meters: number; minutes: number }[];
   transfer: number;
+  limit: number;
+  mode: TransportLimitMode;
   section: number;
   fi: number;
   ti: number;
@@ -860,8 +886,41 @@ function buildHit(x: HitInput): SearchHit {
   const walkFromTrailM = prep.apWalkM[x.ti]!;
   const walkToTrailMinutes = prep.apWalkMin[x.fi]!;
   const walkFromTrailMinutes = prep.apWalkMin[x.ti]!;
-  const arriveStart = x.fwd.time[fromStop]!;
-  const lastRideHome = x.bwd.time[toStop]!;
+  // The fastest journeys decided feasibility and ranking. Show one with fewer rides instead
+  // when it's at most FEWER_RIDES_SLACK_MINUTES slower and the hike still fits.
+  const outRun = x.outs[x.fwd.run[fromStop]!]!;
+  const backRun = x.backs[x.bwd.run[toStop]!]!;
+  let out: JourneyOption = {
+    rides: x.fwd.rides[fromStop]!,
+    time: x.fwd.time[fromStop]!,
+    home: x.fwd.home[fromStop]!,
+  };
+  let back: JourneyOption = {
+    rides: x.bwd.rides[toStop]!,
+    time: x.bwd.time[toStop]!,
+    home: x.bwd.home[toStop]!,
+  };
+  if (x.mode !== 'best') {
+    const fits = (o: JourneyOption, b: JourneyOption) => b.time - o.time - x.hikeMinutes >= 0;
+    const opts = (r: RaptorResult, s: number) =>
+      journeyOptions(ix, r, s, x.originWalk, x.limit, x.mode, transfer);
+    for (const o of opts(outRun, fromStop)) {
+      if (o.rides >= out.rides) break;
+      if (o.time <= out.time + FEWER_RIDES_SLACK_MINUTES && fits(o, back)) {
+        out = o;
+        break;
+      }
+    }
+    for (const b of opts(backRun, toStop)) {
+      if (b.rides >= back.rides) break;
+      if (b.time >= back.time - FEWER_RIDES_SLACK_MINUTES && fits(out, b)) {
+        back = b;
+        break;
+      }
+    }
+  }
+  const arriveStart = out.time;
+  const lastRideHome = back.time;
   const trailMinutes = naismithMinutes(section.trailM, section.climbM);
   const margin = lastRideHome - arriveStart - x.hikeMinutes;
 
@@ -904,7 +963,7 @@ function buildHit(x: HitInput): SearchHit {
     });
 
   // Out: home → start stop → trail.
-  const jo = journey(ix, x.outs[x.fwd.run[fromStop]!]!, fromStop, x.fwd.rides[fromStop])!;
+  const jo = journey(ix, outRun, fromStop, out.rides)!;
   const outLegs = jo.legs.length > 0 ? tightenOut(ix, jo.legs, arriveStart, transfer) : [];
   const firstStop = jo.from.stop;
   const firstRide = outLegs[0];
@@ -934,13 +993,16 @@ function buildHit(x: HitInput): SearchHit {
   ];
 
   // Back: trail → end stop → home.
-  const jb = journey(ix, x.backs[x.bwd.run[toStop]!]!, toStop, x.bwd.rides[toStop])!;
+  const jb = journey(ix, backRun, toStop, back.rides)!;
   const backLegs = jb.legs.length > 0 ? tightenBack(ix, jb.legs, lastRideHome, transfer) : [];
   const lastStop = jb.to.stop;
   const arriveEnd = arriveStart + x.hikeMinutes;
   // Without a ride (the hike ends near home) walk home at once.
   const reachedLast = backLegs.at(-1)?.arrival ?? arriveEnd;
   const homeArrival = reachedLast + x.originWalk[lastStop]!;
+  // Leaving the end stop as soon as the hike is done, on the same lines.
+  const earlyLegs = jb.legs.length > 0 ? tightenBack(ix, jb.legs, arriveEnd, transfer) : [];
+  const homeIfLeaveAfterHike = (earlyLegs.at(-1)?.arrival ?? arriveEnd) + x.originWalk[lastStop]!;
   const legsBack: SearchLeg[] = [
     {
       kind: 'walk',
@@ -991,6 +1053,7 @@ function buildHit(x: HitInput): SearchHit {
     trailEnd: lastRideHome - walkFromTrailMinutes,
     lastRideHome,
     homeArrival,
+    homeIfLeaveAfterHike,
     margin,
     travelOutMinutes: arriveStart - leaveHome,
     travelBackMinutes: backLegs.length > 0 ? homeArrival - lastRideHome : x.originWalk[lastStop]!,

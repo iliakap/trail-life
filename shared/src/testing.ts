@@ -552,6 +552,11 @@ export function itineraryProblems(
   else
     check(hit.lastRideHome + EPS >= hit.arriveEnd, 'no ride back and lastRideHome before arriving');
   check(near(bLast?.arrival ?? NaN, hit.homeArrival), 'homeArrival is not the last arrival');
+  check(
+    hit.homeIfLeaveAfterHike <= hit.homeArrival + EPS &&
+      hit.homeIfLeaveAfterHike + EPS >= hit.arriveEnd,
+    'homeIfLeaveAfterHike is not between the end of the hike and homeArrival',
+  );
   check(hit.homeArrival <= homeBy + EPS, 'home after the home-by time');
   check(hit.travelBackMinutes <= params.maxTransportMinutes + EPS, 'over the transport limit back');
   check(

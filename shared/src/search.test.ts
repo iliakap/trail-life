@@ -3,6 +3,7 @@ import { backward, forward, journey } from './raptor.ts';
 import {
   bestAccessStops,
   chooseJourneys,
+  journeyOptions,
   dayEnd,
   prepareTrails,
   searchHikes,
@@ -216,20 +217,146 @@ describe('the transport limit', () => {
     expect(tight.rides[at('D')]).toBe(1);
   });
 
-  it('prefers fewer rides when they are only a few minutes slower', () => {
-    // With a loose limit D is 09:50 (2 rides) vs 10:00 (1 ride): 10 minutes, so 2 rides.
+  it('decides by the fastest journey; the slower ones stay available as options', () => {
+    // With a loose limit D is 09:50 (2 rides) vs 10:00 (1 ride).
     const c = chooseJourneys(ix, out, [at('D')], walk, 1000, 'tightened');
-    expect(c.rides[at('D')]).toBe(2);
+    expect([c.rides[at('D')], c.time[at('D')]]).toEqual([2, net.time('09:50')]);
+    expect(journeyOptions(ix, out, at('D'), walk, 1000, 'tightened')).toEqual([
+      { rides: 1, time: net.time('10:00'), home: net.time('09:00') },
+      { rides: 2, time: net.time('09:50'), home: net.time('08:00') },
+    ]);
+  });
+});
+
+describe('tightening', () => {
+  const hhmm = (m: number) =>
+    `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  /** Line 1 from A to B every 10 minutes from 08:00 to 08:40, 20 minutes, with B's rule. */
+  const line1 = (rule?: 'no-pickup') =>
+    [0, 10, 20, 30, 40].map((m) => ({
+      route: '1',
+      stopTimes: [
+        ['A', hhmm(480 + m)] as const,
+        rule ? (['B', hhmm(500 + m), rule] as const) : (['B', hhmm(500 + m)] as const),
+      ],
+    }));
+
+  it('across a walking transfer: the walk and the change both fit', () => {
+    // B and B2 are ~45 m apart (a 1-minute walk); line 2 leaves B2 at 09:00 only.
+    const net = tinyNetwork({
+      stops: { A: [31.5, 34.8], B: [31.6, 34.8], B2: [31.6004, 34.8], C: [31.8, 34.8] },
+      trips: [
+        ...line1(),
+        {
+          route: '2',
+          stopTimes: [
+            ['B2', '09:00'],
+            ['C', '09:30'],
+          ],
+        },
+      ],
+    });
+    const r = forward(net.index, [{ stop: net.stop('A'), time: net.time('08:00') }]);
+    const j = journey(net.index, r, net.stop('C'));
+    expect(j?.legs.map((l) => l.kind)).toEqual(['ride', 'walk', 'ride']);
+    const legs = tightenOut(net.index, j?.legs ?? [], j?.to.time ?? 0);
+    // Must be at B2 by 08:58 (2-minute change), so off line 1 at B by 08:57: the 08:30 trip.
+    expect(legs.map((l) => [l.kind, l.departure, l.arrival])).toEqual([
+      ['ride', net.time('08:30'), net.time('08:50')],
+      ['walk', net.time('08:50'), net.time('08:51')],
+      ['ride', net.time('09:00'), net.time('09:30')],
+    ]);
+    // And the way home, mirrored: C -> B2 at 08:00, walk, line 3 from B every 10 minutes.
+    const home = tinyNetwork({
+      stops: { A: [31.5, 34.8], B: [31.6, 34.8], B2: [31.6004, 34.8], C: [31.8, 34.8] },
+      trips: [
+        {
+          route: '2',
+          stopTimes: [
+            ['C', '08:00'],
+            ['B2', '08:30'],
+          ],
+        },
+        ...[0, 10, 20, 30, 40, 50, 60].map((m) => ({
+          route: '3',
+          stopTimes: [['B', hhmm(510 + m)] as const, ['A', hhmm(530 + m)] as const],
+        })),
+      ],
+    });
+    const b = backward(home.index, [{ stop: home.stop('A'), time: home.time('10:00') }]);
+    const jb = journey(home.index, b, home.stop('C'));
+    expect(jb?.legs.map((l) => l.kind)).toEqual(['ride', 'walk', 'ride']);
+    const back = tightenBack(home.index, jb?.legs ?? [], jb?.from.time ?? 0);
+    // Off at B2 08:30, walk 1 minute, 2-minute change: the 08:40 from B, home 09:00.
+    expect(back.map((l) => [l.kind, l.departure, l.arrival])).toEqual([
+      ['ride', home.time('08:00'), home.time('08:30')],
+      ['walk', home.time('08:30'), home.time('08:31')],
+      ['ride', home.time('08:40'), home.time('09:00')],
+    ]);
+  });
+
+  it('keeps to the pattern: a trip with other stop rules is never swapped in', () => {
+    // Line 1 sets down only at B (no pickup there). An 08:35 trip that doesn't set down at B
+    // (another pattern) would connect better but can't be used.
+    const net = tinyNetwork({
+      stops: ['A', 'B', 'C'],
+      trips: [
+        ...line1('no-pickup'),
+        {
+          route: '1',
+          stopTimes: [
+            ['A', '08:35'],
+            ['B', '08:55', 'no-dropoff'],
+          ],
+        },
+        {
+          route: '2',
+          stopTimes: [
+            ['B', '09:20'],
+            ['C', '09:50'],
+          ],
+        },
+      ],
+    });
+    const r = forward(net.index, [{ stop: net.stop('A'), time: net.time('08:00') }]);
+    const j = journey(net.index, r, net.stop('C'));
+    const legs = tightenOut(net.index, j?.legs ?? [], j?.to.time ?? 0);
+    expect(legs.map((l) => [l.departure, l.arrival])).toEqual([
+      [net.time('08:40'), net.time('09:00')],
+      [net.time('09:20'), net.time('09:50')],
+    ]);
+    const first = legs[0];
+    expect(first?.kind === 'ride' && first.pattern).toBe(
+      j?.legs[0]?.kind === 'ride' && j.legs[0].pattern,
+    );
   });
 });
 
 describe('searchRuns', () => {
   const p = { ...sampleParams, hikeMinutes: { min: 180, max: 360 } };
-  it('adds earlier deadlines well before home by', () => {
-    expect(searchRuns(p, 29 * 60, 'extraRuns').deadlines).toEqual([29 * 60, 1320, 1140, 960]);
-    expect(searchRuns(p, 20 * 60, 'extraRuns').deadlines).toEqual([1200, 1140, 960]);
-    expect(searchRuns(p, 17 * 60, 'extraRuns').deadlines).toEqual([1020, 960]);
+  const hours = (...h: number[]) => h.map((x) => x * 60);
+  it('adds every whole hour before home by, from 24:00 down to 14:00', () => {
+    expect(searchRuns(p, 29 * 60, 'extraRuns').deadlines).toEqual([
+      29 * 60,
+      ...hours(24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14),
+    ]);
+    expect(searchRuns(p, 20 * 60, 'extraRuns').deadlines).toEqual(
+      hours(20, 19, 18, 17, 16, 15, 14),
+    );
+    expect(searchRuns(p, 17 * 60 + 30, 'extraRuns').deadlines).toEqual([
+      17 * 60 + 30,
+      ...hours(17, 16, 15, 14),
+    ]);
     expect(searchRuns(p, 29 * 60, 'tightened')).toEqual({ departures: [480], deadlines: [1740] });
+    // Not before the earliest departure + the shortest hike.
+    const late = { ...p, earliestDeparture: 13 * 60 };
+    expect(searchRuns(late, 20 * 60, 'extraRuns').deadlines).toEqual(hours(20, 19, 18, 17, 16));
+  });
+
+  it('an earlier home by (on the hour) runs a subset of the deadlines', () => {
+    const all = new Set(searchRuns(p, 29 * 60 + 3, 'extraRuns').deadlines);
+    for (const h of [15, 18, 20, 22, 24])
+      for (const d of searchRuns(p, h * 60, 'extraRuns').deadlines) expect(all.has(d)).toBe(true);
   });
 });
 
