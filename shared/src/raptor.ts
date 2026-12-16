@@ -25,6 +25,10 @@
 // - Home times: homeRounds[k][s] is when the journey behind rounds[k][s] leaves home (forward)
 //   or gets home (backward), using each seed's walkMinutes. So the transport time of a stop is
 //   best[s] − home[s] (forward) or home[s] − best[s] (backward) without rebuilding journeys.
+// - Ties: when two journeys with the same ride count reach a stop at the same time, the one
+//   with the later home time (forward) / earlier home time (backward) is kept, i.e. the
+//   shorter one, whatever order patterns and stops are scanned in. Boarding (forward) or
+//   leaving (backward) the same trip at another stop counts as such a journey.
 // - Trips past midnight on the same service day are fine (times > 1440). One day only.
 import { NO_DROPOFF, NO_PICKUP } from './timetable.ts';
 import type { TimetableIndex } from './timetable-index.ts';
@@ -286,7 +290,8 @@ export function forward(
         const flags = patternStopFlags[base + pos]!;
         if (trip >= 0 && (flags & NO_DROPOFF) === 0) {
           const t = times[tripBase + pos]!;
-          if (t < tr.rideTime[s]!) {
+          // Ties (same time) go to the later home: the shorter journey, whatever the scan order.
+          if (t < tr.rideTime[s]! || (t === tr.rideTime[s] && tripHome > tr.rideHome[s]!)) {
             if (tr.rideTime[s] === UNREACHED) rode.push(s);
             tr.rideTime[s] = t;
             tr.rideHome[s] = tripHome;
@@ -294,7 +299,8 @@ export function forward(
             tr.ride[s * 4 + 1] = trip;
             tr.ride[s * 4 + 2] = boardPos;
             tr.ride[s * 4 + 3] = pos;
-            if (t < best[s]!) {
+            // A tie only replaces a label set this round (k rides), never one with fewer.
+            if (t < best[s]! || (t === best[s] && tr.via[s] !== VIA_NONE && tripHome > home[s]!)) {
               label[s] = best[s] = t;
               home[s] = tripHome;
               tr.via[s] = VIA_RIDE;
@@ -325,6 +331,14 @@ export function forward(
               boardPos = pos;
               const h = prevHome[s]!;
               tripHome = h === HOME_AT_SEED ? times[tripBase + pos]! - sr.seedWalk[s]! : h;
+            } else if (trip >= 0) {
+              // The same trip can be boarded here too: keep whichever boarding leaves home later.
+              const h0 = prevHome[s]!;
+              const h = h0 === HOME_AT_SEED ? times[tripBase + pos]! - sr.seedWalk[s]! : h0;
+              if (h > tripHome) {
+                boardPos = pos;
+                tripHome = h;
+              }
             }
           }
         }
@@ -338,7 +352,10 @@ export function forward(
       for (let i = ix.footStart[s]!; i < ix.footStart[s + 1]!; i++) {
         const q = ix.footTo[i]!;
         const t = arrived + ix.footMinutes[i]!;
-        if (t < best[q]!) {
+        if (
+          t < best[q]! ||
+          (t === best[q] && tr.via[q] !== VIA_NONE && tr.rideHome[s]! > home[q]!)
+        ) {
           label[q] = best[q] = t;
           home[q] = tr.rideHome[s]!;
           tr.via[q] = VIA_WALK;
@@ -429,7 +446,8 @@ export function backward(
         const flags = patternStopFlags[base + pos]!;
         if (trip >= 0 && (flags & NO_PICKUP) === 0) {
           const t = times[tripBase + pos]!;
-          if (t > tr.rideTime[s]!) {
+          // Ties (same time) go to the earlier home: the shorter journey.
+          if (t > tr.rideTime[s]! || (t === tr.rideTime[s] && tripHome < tr.rideHome[s]!)) {
             if (tr.rideTime[s] === UNREACHED) rode.push(s);
             tr.rideTime[s] = t;
             tr.rideHome[s] = tripHome;
@@ -437,7 +455,7 @@ export function backward(
             tr.ride[s * 4 + 1] = trip;
             tr.ride[s * 4 + 2] = pos;
             tr.ride[s * 4 + 3] = alightPos;
-            if (t > best[s]!) {
+            if (t > best[s]! || (t === best[s] && tr.via[s] !== VIA_NONE && tripHome < home[s]!)) {
               label[s] = best[s] = t;
               home[s] = tripHome;
               tr.via[s] = VIA_RIDE;
@@ -467,6 +485,14 @@ export function backward(
               alightPos = pos;
               const h = prevHome[s]!;
               tripHome = h === HOME_AT_SEED ? times[tripBase + pos]! + sr.seedWalk[s]! : h;
+            } else if (trip >= 0) {
+              // The same trip can be left here too: keep whichever gets home earlier.
+              const h0 = prevHome[s]!;
+              const h = h0 === HOME_AT_SEED ? times[tripBase + pos]! + sr.seedWalk[s]! : h0;
+              if (h < tripHome) {
+                alightPos = pos;
+                tripHome = h;
+              }
             }
           }
         }
@@ -480,7 +506,10 @@ export function backward(
       for (let i = ix.footStart[s]!; i < ix.footStart[s + 1]!; i++) {
         const q = ix.footTo[i]!;
         const t = departs - ix.footMinutes[i]!;
-        if (t > best[q]!) {
+        if (
+          t > best[q]! ||
+          (t === best[q] && tr.via[q] !== VIA_NONE && tr.rideHome[s]! < home[q]!)
+        ) {
           label[q] = best[q] = t;
           home[q] = tr.rideHome[s]!;
           tr.via[q] = VIA_WALK;

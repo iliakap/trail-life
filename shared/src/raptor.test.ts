@@ -863,3 +863,81 @@ describe('RAPTOR against an unpruned reference, with walking', () => {
     'chooses fewer rides when within N minutes of the fastest (DESIGN §6.1 step 6, after the MVP)',
   );
 });
+
+describe('ties at the same time keep the shorter journey', () => {
+  it('forward: boarding the same trip later leaves home later', () => {
+    const net = tinyNetwork({
+      stops: ['A', 'B', 'C'],
+      trips: [
+        {
+          route: '1',
+          stopTimes: [
+            ['A', '08:00'],
+            ['B', '08:30'],
+            ['C', '09:00'],
+          ],
+        },
+      ],
+    });
+    const r = forward(net.index, [
+      { stop: net.stop('A'), time: net.time('08:00') },
+      { stop: net.stop('B'), time: net.time('08:20') },
+    ]);
+    expect(r.best[net.stop('C')]).toBe(net.time('09:00'));
+    expect(r.home[net.stop('C')]).toBe(net.time('08:30'));
+    expect(journey(net.index, r, net.stop('C'))?.from.stop).toBe(net.stop('B'));
+  });
+
+  it('forward: of two lines arriving together, the later home wins in either scan order', () => {
+    const lines: [string, TinyStopTime[]][] = [
+      [
+        '1',
+        [
+          ['A', '08:00'],
+          ['C', '09:00'],
+        ],
+      ],
+      [
+        '2',
+        [
+          ['B', '08:40'],
+          ['C', '09:00'],
+        ],
+      ],
+    ];
+    for (const order of [lines, [...lines].reverse()]) {
+      const net = tinyNetwork({
+        stops: ['A', 'B', 'C'],
+        trips: order.map(([route, stopTimes]) => ({ route, stopTimes })),
+      });
+      const r = forward(net.index, [
+        { stop: net.stop('A'), time: net.time('08:00') },
+        { stop: net.stop('B'), time: net.time('08:00') },
+      ]);
+      expect(r.home[net.stop('C')]).toBe(net.time('08:40'));
+    }
+  });
+
+  it('backward: leaving the same trip earlier gets home earlier', () => {
+    const net = tinyNetwork({
+      stops: ['A', 'B', 'C'],
+      trips: [
+        {
+          route: '1',
+          stopTimes: [
+            ['A', '08:00'],
+            ['B', '08:30'],
+            ['C', '09:00'],
+          ],
+        },
+      ],
+    });
+    const r = backward(net.index, [
+      { stop: net.stop('B'), time: net.time('12:00') },
+      { stop: net.stop('C'), time: net.time('12:00') },
+    ]);
+    expect(r.best[net.stop('A')]).toBe(net.time('08:00'));
+    expect(r.home[net.stop('A')]).toBe(net.time('08:30'));
+    expect(journey(net.index, r, net.stop('A'))?.to.stop).toBe(net.stop('B'));
+  });
+});
