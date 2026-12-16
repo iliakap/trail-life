@@ -45,7 +45,7 @@ import {
 import { routeDisplayName, type Meta } from './meta.ts';
 import { WALK_DETOUR, WALK_METERS_PER_MINUTE } from './geo.ts';
 import { stopsNear, type TimetableIndex } from './timetable-index.ts';
-import type { Timetable } from './timetable.ts';
+import { NO_DROPOFF, NO_PICKUP, type Timetable } from './timetable.ts';
 import { weekdayOf } from './time.ts';
 import { naismithMinutes, pieceLapPoint, pieceLengthM, type Trails } from './trails.ts';
 
@@ -228,7 +228,8 @@ export type SearchHit = {
   homeArrival: number;
   /**
    * Home arrival (≈) when leaving the end stop as soon as the hike is done (arriveEnd), on the
-   * same lines as legsBack, each on the earliest trip that connects. ≤ homeArrival.
+   * same stops as legsBack, each ride on the first trip between them to connect, whatever its
+   * line (arrivalViaSameStops). ≤ homeArrival.
    */
   homeIfLeaveAfterHike: number;
   /** lastRideHome − arriveEnd, minutes (≥ 0). */
@@ -501,6 +502,68 @@ export function tightenBack(
     rode = true;
   }
   return out;
+}
+
+/**
+ * Home time (at the last leg's end) when leaving at `departure` and riding between the same
+ * stops as `legs` (a backward journey's legs, travel order): each ride on the first trip, of
+ * any line, from its boarding stop to its alighting stop that connects; walks as they are.
+ * Unlike tightenBack this isn't held to the pattern or the route: the late trips between two
+ * stops are often a pattern or route of their own (night trains), and holding to it would
+ * mean waiting for the night. Never later than the legs' own arrival.
+ */
+export function arrivalViaSameStops(
+  ix: TimetableIndex,
+  legs: readonly Leg[],
+  departure: number,
+  transferMinutes = DEFAULT_TRANSFER_MINUTES,
+): number {
+  let ready = departure;
+  let rode = false;
+  for (const leg of legs) {
+    if (leg.kind === 'walk') {
+      ready += leg.minutes;
+      continue;
+    }
+    const at = earliestBetween(ix, leg.fromStop, leg.toStop, ready + (rode ? transferMinutes : 0));
+    // The leg's own trip connects (every earlier leg got no later), so `at` is never worse.
+    ready = Math.min(at, leg.arrival);
+    rode = true;
+  }
+  return ready;
+}
+
+/** Earliest arrival at `to` on any trip leaving `from` at `ready` or later (Infinity: none). */
+function earliestBetween(ix: TimetableIndex, from: number, to: number, ready: number): number {
+  const { tt } = ix;
+  let best = Infinity;
+  for (let i = ix.stopPatStart[from]!; i < ix.stopPatStart[from + 1]!; i++) {
+    const p = ix.stopPatPattern[i]!;
+    const t0 = tt.patternTripStart[p]!;
+    const t1 = tt.patternTripStart[p + 1]!;
+    if (t0 === t1) continue;
+    const base = tt.patternStopStart[p]!;
+    const fromPos = ix.stopPatPos[i]!;
+    if (tt.patternStopFlags[base + fromPos]! & NO_PICKUP) continue;
+    const n = tt.patternStopStart[p + 1]! - base;
+    let toPos = -1;
+    for (let k = fromPos + 1; k < n; k++)
+      if (tt.patternStops[base + k] === to && !(tt.patternStopFlags[base + k]! & NO_DROPOFF)) {
+        toPos = k;
+        break;
+      }
+    if (toPos < 0) continue;
+    // FIFO: the first trip leaving at `ready` or later arrives first.
+    let lo = t0;
+    let hi = t1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (tt.times[tt.tripTimeStart[mid]! + fromPos]! >= ready) hi = mid;
+      else lo = mid + 1;
+    }
+    if (lo < t1) best = Math.min(best, tt.times[tt.tripTimeStart[lo]! + toPos]!);
+  }
+  return best;
 }
 
 /** Walks start when the leg before them ends (forward legs only start with a ride). */
@@ -1001,8 +1064,8 @@ function buildHit(x: HitInput): SearchHit {
   const reachedLast = backLegs.at(-1)?.arrival ?? arriveEnd;
   const homeArrival = reachedLast + x.originWalk[lastStop]!;
   // Leaving the end stop as soon as the hike is done, on the same lines.
-  const earlyLegs = jb.legs.length > 0 ? tightenBack(ix, jb.legs, arriveEnd, transfer) : [];
-  const homeIfLeaveAfterHike = (earlyLegs.at(-1)?.arrival ?? arriveEnd) + x.originWalk[lastStop]!;
+  const homeIfLeaveAfterHike =
+    arrivalViaSameStops(ix, backLegs, arriveEnd, transfer) + x.originWalk[lastStop]!;
   const legsBack: SearchLeg[] = [
     {
       kind: 'walk',

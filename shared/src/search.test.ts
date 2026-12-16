@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { backward, forward, journey } from './raptor.ts';
 import {
   bestAccessStops,
+  arrivalViaSameStops,
   chooseJourneys,
   journeyOptions,
   dayEnd,
@@ -225,6 +226,64 @@ describe('the transport limit', () => {
       { rides: 1, time: net.time('10:00'), home: net.time('09:00') },
       { rides: 2, time: net.time('09:50'), home: net.time('08:00') },
     ]);
+  });
+});
+
+describe('home if leaving right after the hike', () => {
+  it('rides between the same stops on any trip, not only the pattern ridden late', () => {
+    // Line 1 by day A -> X -> B (another pattern); at night A -> B only. Line 2 B -> C.
+    const net = tinyNetwork({
+      stops: ['A', 'X', 'B', 'C', 'D'],
+      trips: [
+        ...['14:00', '15:00'].map((t, i) => ({
+          route: '1',
+          stopTimes: [
+            ['A', t],
+            ['X', i === 0 ? '14:10' : '15:10'],
+            ['B', i === 0 ? '14:20' : '15:20'],
+          ] as const,
+        })),
+        {
+          route: '1',
+          stopTimes: [
+            ['A', '23:00'],
+            ['B', '23:15'],
+          ],
+        },
+        // Line 3 also goes from A to B (via D, a pattern of its own): the same stops, so it
+        // counts too.
+        {
+          route: '3',
+          stopTimes: [
+            ['A', '15:05'],
+            ['D', '15:10'],
+            ['B', '15:15'],
+          ],
+        },
+        ...['14:30', '15:30', '23:30'].map((t) => ({
+          route: '2',
+          stopTimes: [
+            ['B', t],
+            ['C', t === '23:30' ? '23:50' : t.replace(':30', ':50')],
+          ] as const,
+        })),
+      ],
+    });
+    // The night journey, from a backward search home to C by 23:50.
+    const b = backward(net.index, [{ stop: net.stop('C'), time: net.time('23:50') }]);
+    const j = journey(net.index, b, net.stop('A'));
+    expect(j?.legs.map((l) => (l.kind === 'ride' ? [l.departure, l.arrival] : l.kind))).toEqual([
+      [net.time('23:00'), net.time('23:15')],
+      [net.time('23:30'), net.time('23:50')],
+    ]);
+    const legs = j?.legs ?? [];
+    // Same pattern only: nothing before 23:00. Any trip from A to B: the 14:00, then line 2
+    // at 14:30, home at C 14:50.
+    expect(tightenBack(net.index, legs, net.time('13:55'))[1]?.arrival).toBe(net.time('23:50'));
+    expect(arrivalViaSameStops(net.index, legs, net.time('13:55'))).toBe(net.time('14:50'));
+    expect(arrivalViaSameStops(net.index, legs, net.time('14:01'))).toBe(net.time('15:50'));
+    expect(arrivalViaSameStops(net.index, legs, net.time('15:01'))).toBe(net.time('15:50'));
+    expect(arrivalViaSameStops(net.index, legs, net.time('15:06'))).toBe(net.time('23:50'));
   });
 });
 
