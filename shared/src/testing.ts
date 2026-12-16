@@ -36,6 +36,7 @@ import {
 } from './raptor.ts';
 import {
   LAST_BUS_WARNING_MINUTES,
+  sectionScore,
   type SearchHit,
   type SearchLeg,
   type SearchParams,
@@ -436,8 +437,8 @@ export type SectionPair = {
 /**
  * Reference for search.ts scanSections, written plainly over the Trails objects: every start
  * stop × end stop pair of the section, keeping hike within [hikeMin, hikeMax] and margin ≥ 0;
- * the best score, then the larger margin, then the first pair (nearest stops first). Null
- * when no pair fits.
+ * the best sectionScore() (`nature`: the section's secNature), then the larger margin, then
+ * the first pair (nearest stops first). Null when no pair fits.
  */
 export function sectionPairReference(
   trails: Trails,
@@ -446,7 +447,9 @@ export function sectionPairReference(
   back: { time: ArrayLike<number>; home: ArrayLike<number> },
   hikeMin: number,
   hikeMax: number,
+  nature: number,
 ): SectionPair | null {
+  const desired = (hikeMin + hikeMax) / 2;
   let best: SectionPair | null = null;
   for (const a of trails.accessPoints[section.from]?.stops ?? []) {
     const e = out.time[a.stop];
@@ -459,7 +462,7 @@ export function sectionPairReference(
       if (hike < hikeMin || hike > hikeMax || margin < 0) continue;
       const travelOut = e - (out.home[a.stop] ?? NaN);
       const travelBack = (back.home[b.stop] ?? NaN) - l;
-      const score = hike / (hike + travelOut + travelBack); // as scanSections, same order
+      const score = sectionScore(nature, hike, desired, travelOut, travelBack);
       if (!best || score > best.score || (score === best.score && margin > best.margin))
         best = { fromStop: a.stop, toStop: b.stop, hike, margin, score };
     }
@@ -613,5 +616,23 @@ export function itineraryProblems(
     'travelBackMinutes',
   );
   check(hit.isFriday === (weekdayOf(params.date) === 5), 'isFriday');
+  // The earliest way home after the hike: the same chain, leaving the end stop at arriveEnd.
+  const after = hit.legsAfterHike;
+  const ridesAfter = walkLegs(after, 'after hike', 'trail', 'origin');
+  check(ridesAfter === ridesBack, 'after hike: ride count differs from the way back');
+  check(near(after[0]?.arrival ?? NaN, hit.arriveEnd), 'after hike: not from the end of the hike');
+  const a0 = after[0];
+  const aLast = after.at(-1);
+  check(
+    a0 !== undefined && to(a0) === end && aLast !== undefined && bLast !== undefined,
+    'after hike: not from the end stop',
+  );
+  if (aLast && bLast)
+    check(from(aLast) === from(bLast), 'after hike: not home from the same stop as the way back');
+  check(
+    near(after.at(-1)?.arrival ?? NaN, hit.homeIfLeaveAfterHike),
+    'after hike: does not arrive at homeIfLeaveAfterHike',
+  );
+  check(hit.builtUpShare >= 0 && hit.builtUpShare <= 1, 'builtUpShare out of 0..1');
   return problems;
 }

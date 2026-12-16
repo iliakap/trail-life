@@ -252,7 +252,7 @@ if (fridayDate) {
       const m = await (await fetch(new URL('manifest.json', base))).json();
       const day = m.days.find((d) => d.date === date);
       const meta = s.decodeMeta(await get(m.meta.path));
-      const trails = s.prepareTrails(s.decodeTrails(await get(m.trails.path)));
+      const trails = s.prepareTrails(s.decodeTrails(await get(m.trails.path)), meta.stops);
       const index = s.buildIndex(s.decodeTimetable(await get(day.file.path)));
       window.__ctx = { meta, trails, index };
       window.__s = s;

@@ -61,6 +61,7 @@ export type LoadSummary = {
 // Search inputs and results: defined in shared/search.ts (the pure search, also run in Node).
 // Results are plain data: names are resolved in the worker, so meta never crosses threads.
 export type {
+  Relaxation,
   SearchHit,
   SearchLeg,
   SearchParams,

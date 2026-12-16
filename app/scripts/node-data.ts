@@ -40,5 +40,5 @@ export function loadSearchContext(dir: string, manifest: Manifest, date: string)
   const meta = decodeMeta(read(manifest.meta.path));
   const trails = decodeTrails(read(manifest.trails.path));
   const tt = decodeTimetable(read(day.file.path));
-  return { meta, trails: prepareTrails(trails), index: buildIndex(tt) };
+  return { meta, trails: prepareTrails(trails, meta.stops), index: buildIndex(tt) };
 }

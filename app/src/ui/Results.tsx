@@ -1,6 +1,9 @@
+import { useState, type KeyboardEvent } from 'react';
+import { weekdayOf } from '@trail-transit/shared';
 import { t } from '../i18n.ts';
-import type { SearchHit, SearchLeg, SearchResult } from '../protocol.ts';
+import type { Relaxation, SearchHit, SearchLeg, SearchResult } from '../protocol.ts';
 import { clock, duration, km } from './format.ts';
+import { hikeLine, legLines, lineLabel, sameWayHome, stopLabel } from './legs.ts';
 
 /** The English name to show and whether it was generated (must be marked, DESIGN §6.3). */
 function displayName(h: SearchHit): { name: string; generated: boolean } {
@@ -9,10 +12,10 @@ function displayName(h: SearchHit): { name: string; generated: boolean } {
     : { name: h.name, generated: h.nameGenerated };
 }
 
-/** Line labels in travel order: the number, or "Train" for rail (their names are long Hebrew). */
+/** Line labels in travel order: "405", or "Train" for rail (their names are long Hebrew). */
 function lines(legs: SearchLeg[]): string {
   const names = legs.flatMap((l) =>
-    l.kind !== 'ride' ? [] : [l.routeType === 2 ? t('results.train') : l.line],
+    l.kind !== 'ride' ? [] : [l.routeType === 2 ? lineLabel(l) : l.line],
   );
   return names.length > 0 ? names.join(' → ') : t('results.walkOnly');
 }
@@ -20,40 +23,174 @@ function lines(legs: SearchLeg[]): string {
 /** Below this the margin reads as "to spare"; above it, as time "until the last ride". */
 const SPARE_SHOWN_MINUTES = 180;
 
-function Hit({ hit: h, rank }: { hit: SearchHit; rank: number }) {
-  const { name, generated } = displayName(h);
+function TrailName({ hit }: { hit: SearchHit }) {
+  const { name, generated } = displayName(hit);
   return (
-    <li className="hit">
-      <div className="hit-name">
-        <span className="rank">{rank}.</span>{' '}
-        <span className={generated ? 'generated' : undefined}>{name}</span>
-        {generated && <small className="tag">{t('results.generated')}</small>}
-      </div>
-      <div className="hit-facts">
-        {km(h.trailM)} · {t('results.climb', { m: Math.round(h.climbM) })} ·{' '}
-        {t('results.hike', { d: duration(h.hikeMinutes) })}
-      </div>
-      <div className="hit-times">
-        {t('results.leave', { time: clock(h.leaveHome) })} ·{' '}
-        {t('results.lastRide', { time: clock(h.lastRideHome) })} ·{' '}
-        {t(h.margin < SPARE_SHOWN_MINUTES ? 'results.margin' : 'results.untilLastRide', {
-          d: duration(h.margin),
-        })}
-      </div>
-      <div className="hit-times">
-        {t('results.homeAfterHike', { time: clock(h.homeIfLeaveAfterHike) })}
-      </div>
-      <div className="hit-lines">
-        <bdi>{t('results.lines', { out: lines(h.legsOut), back: lines(h.legsBack) })}</bdi>
-      </div>
-      {h.lastBusWarning && (
-        <div className="hit-warn">
-          {t(h.isFriday ? 'results.lastBusShabbat' : 'results.lastBus', {
-            time: clock(h.lastRideHome),
+    <>
+      <span className={generated ? 'generated' : undefined}>{name}</span>
+      {generated && <small className="tag">{t('results.generated')}</small>}
+      {hit.isLoop && <small className="tag">{t('results.loop')}</small>}
+    </>
+  );
+}
+
+function Legs({ hit: h }: { hit: SearchHit }) {
+  const same = sameWayHome(h);
+  return (
+    <div className="legs" data-testid="legs">
+      <h3>{t('legs.out')}</h3>
+      <ol>
+        {legLines(h.legsOut).map((s, i) => (
+          <li key={i}>{s}</li>
+        ))}
+        <li>{hikeLine(h)}</li>
+        <li>{legLines(h.legsBack.slice(0, 1))[0]}</li>
+      </ol>
+      {!same && (
+        <>
+          <h3>{t('legs.afterHike')}</h3>
+          <ol>
+            {legLines(h.legsAfterHike.slice(1)).map((s, i) => (
+              <li key={i}>{s}</li>
+            ))}
+          </ol>
+        </>
+      )}
+      <h3>{t(same ? 'legs.wayHome' : 'legs.lastRide')}</h3>
+      <ol>
+        {legLines(h.legsBack.slice(1)).map((s, i) => (
+          <li key={i}>{s}</li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function Options({ hit }: { hit: SearchHit }) {
+  const n = hit.otherOptions.length;
+  if (n === 0) return null;
+  return (
+    <details className="options">
+      <summary>{n === 1 ? t('results.moreOption') : t('results.moreOptions', { n })}</summary>
+      <ul>
+        {hit.otherOptions.map((o) => (
+          <li key={o.section}>
+            {t('results.option', {
+              km: km(o.trailM),
+              m: Math.round(o.climbM),
+              d: duration(o.hikeMinutes),
+              from: stopLabel(o.startStop),
+              to: stopLabel(o.endStop),
+              leave: clock(o.leaveHome),
+              last: clock(o.lastRideHome),
+            })}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function Hit({ hit: h, rank }: { hit: SearchHit; rank: number }) {
+  const [open, setOpen] = useState(false);
+  const toggle = () => {
+    setOpen((o) => !o);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggle();
+    }
+  };
+  return (
+    <li className={open ? 'hit open' : 'hit'}>
+      <div
+        className="hit-card"
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        aria-label={open ? t('results.hideLegs') : t('results.showLegs')}
+        onClick={toggle}
+        onKeyDown={onKey}
+      >
+        <div className="hit-name">
+          <span className="rank">{rank}.</span> <TrailName hit={h} />
+        </div>
+        <div className="hit-facts">
+          {km(h.trailM)} · {t('results.climb', { m: Math.round(h.climbM) })} ·{' '}
+          {t('results.hike', { d: duration(h.hikeMinutes) })}
+          {h.isLoop && <> · {t('results.lap', { km: km(h.pieceLengthM) })}</>}
+        </div>
+        <div className="hit-times">
+          {t('results.leave', { time: clock(h.leaveHome) })} ·{' '}
+          {t('results.trailStart', { time: clock(h.trailStart) })}
+        </div>
+        <div className="hit-times">
+          {t('results.lastRide', { time: clock(h.lastRideHome) })} ·{' '}
+          {t(h.margin < SPARE_SHOWN_MINUTES ? 'results.margin' : 'results.untilLastRide', {
+            d: duration(h.margin),
           })}
         </div>
-      )}
+        <div className="hit-times">
+          {t('results.homeAfterHike', { time: clock(h.homeIfLeaveAfterHike) })}
+        </div>
+        <div className="hit-lines">
+          <bdi>{t('results.lines', { out: lines(h.legsOut), back: lines(h.legsBack) })}</bdi>
+        </div>
+        {h.lastBusWarning && (
+          <div className="hit-warn">
+            {t(h.isFriday ? 'results.lastBusShabbat' : 'results.lastBus', {
+              time: clock(h.lastRideHome),
+            })}
+          </div>
+        )}
+        <div className="hit-more" aria-hidden="true">
+          {open ? '▴' : '▾'} {open ? t('results.hideLegs') : t('results.showLegs')}
+        </div>
+      </div>
+      {open && <Legs hit={h} />}
+      <Options hit={h} />
     </li>
+  );
+}
+
+function relaxationText(r: Relaxation): string {
+  const n = r.trails;
+  switch (r.kind) {
+    case 'transport':
+      return t('results.relaxTransport', { n, d: duration(r.maxTransportMinutes) });
+    case 'hikeRange':
+      return t('results.relaxHikeRange', {
+        n,
+        min: duration(r.hikeMinutes.min),
+        max: duration(r.hikeMinutes.max),
+      });
+    case 'homeBy':
+      return t('results.relaxHomeBy', { n, time: clock(r.homeBy) });
+    case 'departure':
+      return t('results.relaxDeparture', { n, time: clock(r.earliestDeparture) });
+  }
+}
+
+function Empty({ result }: { result: SearchResult }) {
+  const helpful = (result.relaxations ?? []).filter((r) => r.trails > 0);
+  return (
+    <div className="empty" data-testid="empty">
+      <p>{t('results.empty')}</p>
+      {weekdayOf(result.date) === 6 && <p className="hint warn">{t('results.saturday')}</p>}
+      {helpful.length > 0 ? (
+        <ul>
+          {helpful.map((r) => (
+            <li key={r.kind}>{relaxationText(r)}</li>
+          ))}
+        </ul>
+      ) : (
+        <>
+          <p>{t('results.emptyTry')}</p>
+          {result.relaxations && <p className="hint">{t('results.relaxNone')}</p>}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -70,11 +207,11 @@ export function Results({ result }: { result: SearchResult }) {
       <p className="hint">
         {t('results.meta', {
           ms: Math.round(result.elapsedMs),
-          pieces: result.feasiblePieces,
+          trails: result.feasibleTrails,
         })}
       </p>
       {result.hits.length === 0 ? (
-        <p>{t('results.empty')}</p>
+        <Empty result={result} />
       ) : (
         <ol className="hits">
           {result.hits.map((h, i) => (

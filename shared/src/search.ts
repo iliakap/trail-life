@@ -27,11 +27,22 @@
 //    deadlines 53; an oracle with departures and deadlines every 10 minutes 55; no limit 85.
 // 4–5. Per section, every start stop × end stop pair of its two access points (scanSections):
 //    keep the pairs with the hike (walks included) in the hiking-time range and margin ≥ 0,
-//    and the best by score = hike / (hike + travel out + travel back), then the larger margin.
+//    and the best by score (sectionScore(), DESIGN §6.4), then the larger margin.
 //    (Choosing each end alone, as sectionTiming() does, can pick a stop whose walk pushes the
 //    hike out of range where another fits: Azrieli, Thursday, home by 23:00, 50 pieces vs 64.)
-//    Then one section per trail piece, the best by score; the top `limit`, ranked.
+//    Then one result per trail (OSM relation; a relation can be split into several pieces),
+//    its best section by score; the top `limit`, ranked. Each result also carries up to
+//    MAX_OTHER_OPTIONS other sections of the same trail, on other stretches (otherOptions).
 // 6. Rebuild and tighten the journeys of those results only, and resolve names from meta.
+//
+// Score (DESIGN §6.4, first version):
+//   nature × min(1, hike / desired) × hike / (hike + travel out + travel back),
+//   desired = the middle of the hiking range.
+// `nature` is a TEMPORARY proxy until the build computes natureShare from OSM land use
+// (DESIGN §6.4, post-MVP): 1 − the share of the section's trail with at least
+// BUILT_UP_MIN_STOPS stops within BUILT_UP_RADIUS_M (dense stops ≈ built-up land), floored at
+// NATURE_FLOOR so mostly urban sections sink in the ranking but aren't hidden. It's worked out
+// once per trails load (prepareTrails), from the stop coordinates in meta.
 import { DEFAULT_MAX_RIDES, DEFAULT_TRANSFER_MINUTES } from './raptor.ts';
 import {
   backward,
@@ -46,7 +57,12 @@ import {
 } from './raptor.ts';
 import { routeDisplayName, type Meta } from './meta.ts';
 import { WALK_DETOUR, WALK_METERS_PER_MINUTE } from './geo.ts';
-import { stopsNear, type TimetableIndex } from './timetable-index.ts';
+import {
+  buildStopGrid,
+  stopsNear,
+  stopsNearPoint,
+  type TimetableIndex,
+} from './timetable-index.ts';
 import { NO_DROPOFF, NO_PICKUP, type Timetable } from './timetable.ts';
 import { weekdayOf } from './time.ts';
 import { naismithMinutes, pieceLapPoint, pieceLengthM, type Trails } from './trails.ts';
@@ -59,6 +75,20 @@ export const FEWER_RIDES_SLACK_MINUTES = 5;
 export const LAST_BUS_WARNING_MINUTES = 60;
 /** Default number of results. */
 export const DEFAULT_RESULT_LIMIT = 50;
+/** Most other sections of the same trail kept with a result (SearchHit.otherOptions). */
+export const MAX_OTHER_OPTIONS = 5;
+/**
+ * Another section of the same trail is an "other option" only if at most this share of it
+ * (or of a chosen one, whichever is shorter) runs over a stretch already chosen.
+ */
+export const OTHER_OPTION_MAX_OVERLAP = 0.5;
+
+// The temporary nature proxy (see the header; replaced by natureShare from the build, post-MVP).
+/** A trail point is "built-up" when at least BUILT_UP_MIN_STOPS stops are this close, meters. */
+export const BUILT_UP_RADIUS_M = 400;
+export const BUILT_UP_MIN_STOPS = 4;
+/** The proxy never goes below this, so a fully urban section still ranks (last). */
+export const NATURE_FLOOR = 0.1;
 
 /** Search inputs (DESIGN §1, §6.1). Times are minutes after midnight of `date`. */
 export type SearchParams = {
@@ -179,7 +209,7 @@ export type SearchRideLeg = {
 export type SearchLeg = SearchWalkLeg | SearchRideLeg;
 
 /**
- * One result (one trail piece, its best section). Times are minutes after midnight of the
+ * One result (one trail, i.e. one OSM relation: its best section). Times are minutes after midnight of the
  * service day, possibly fractional (walks at Naismith pace): round them for display.
  *
  * Itinerary, in order: legsOut (home → start stop), walk start stop → trail
@@ -235,7 +265,7 @@ export type SearchHit = {
   /**
    * Home arrival (≈) when leaving the end stop as soon as the hike is done (arriveEnd), on the
    * same stops as legsBack, each ride on the first trip between them to connect, whatever its
-   * line (arrivalViaSameStops). ≤ homeArrival.
+   * line (arrivalViaSameStops). ≤ homeArrival. The legs are legsAfterHike.
    */
   homeIfLeaveAfterHike: number;
   /** lastRideHome − arriveEnd, minutes (≥ 0). */
@@ -243,8 +273,13 @@ export type SearchHit = {
   /** Transport minutes: arriveStart − leaveHome; homeArrival − lastRideHome (ridesBack = 0: the walk). */
   travelOutMinutes: number;
   travelBackMinutes: number;
-  /** hike / (hike + travel out + travel back): the MVP ranking. */
+  /** nature × min(1, hike / desired) × hike / (hike + travel out + travel back) (header). */
   score: number;
+  /**
+   * Share of the section's trail with dense stops nearby (≈ built-up land), 0..1: the
+   * temporary nature proxy is max(NATURE_FLOOR, 1 − builtUpShare).
+   */
+  builtUpShare: number;
   ridesOut: number;
   ridesBack: number;
   /** Display names of the lines, in travel order. */
@@ -252,11 +287,28 @@ export type SearchHit = {
   linesBack: string[];
   legsOut: SearchLeg[];
   legsBack: SearchLeg[];
+  /**
+   * The earliest way home when leaving as soon as the hike is done: legsBack's stops, each ride
+   * on the first trip between them that connects (any line). Ends at homeIfLeaveAfterHike.
+   */
+  legsAfterHike: SearchLeg[];
+  /**
+   * Other sections of the same trail on other stretches, best first (at most
+   * MAX_OTHER_OPTIONS; empty in an option itself). For the detail view.
+   */
+  otherOptions: SearchHit[];
   /** margin < LAST_BUS_WARNING_MINUTES. */
   lastBusWarning: boolean;
   /** The day is a Friday: label the warning "before Shabbat". */
   isFriday: boolean;
 };
+
+/** One input relaxed (the rest as searched) and the number of trails that would then fit. */
+export type Relaxation =
+  | { kind: 'transport'; maxTransportMinutes: number; trails: number }
+  | { kind: 'hikeRange'; hikeMinutes: { min: number; max: number }; trails: number }
+  | { kind: 'homeBy'; homeBy: number; trails: number }
+  | { kind: 'departure'; earliestDeparture: number; trails: number };
 
 export type SearchTimings = {
   raptor: number;
@@ -271,9 +323,15 @@ export type SearchResult = {
   hits: SearchHit[];
   /** Stops within ORIGIN_RADIUS_M of the origin (0: nothing can be found). */
   originStops: number;
-  /** Feasible sections before grouping, and the pieces they're on. */
+  /** Feasible sections before grouping, and the pieces and trails (relations) they're on. */
   feasibleSections: number;
   feasiblePieces: number;
+  feasibleTrails: number;
+  /**
+   * Only when nothing fits (hits empty, origin stops found): how many trails would fit with
+   * one input relaxed at a time, for the empty state's suggestions.
+   */
+  relaxations?: Relaxation[];
   /** The "home by" time used (the day's last time when none was given). */
   homeBy: number;
   /** Time spent in searchHikes, ms. */
@@ -302,9 +360,49 @@ export type PreparedTrails = {
   accessStops: Uint32Array;
   pieceLengthM: Float64Array;
   pieceIsLoop: Uint8Array;
+  /** Trail (OSM relation) of each piece, numbered 0.. in order of first appearance. */
+  pieceTrail: Uint32Array;
+  trailCount: number;
+  /** Where each section runs on its piece: from secLoM to secHiM along it (distM), meters. */
+  secLoM: Float64Array;
+  secHiM: Float64Array;
+  /** Temporary nature proxy (header): share of the section near dense stops, 0..1. */
+  secBuiltUp: Float64Array;
+  /** max(NATURE_FLOOR, 1 − secBuiltUp): the score's nature factor. */
+  secNature: Float64Array;
 };
 
-export function prepareTrails(trails: Trails): PreparedTrails {
+/** Stop coordinates (meta.stops), for the temporary nature proxy. */
+export type StopCoords = readonly { lat: number; lon: number }[];
+
+/**
+ * Per piece, the prefix count of its points that are "built-up" (≥ BUILT_UP_MIN_STOPS stops
+ * within BUILT_UP_RADIUS_M): built[p][j] = built-up points among points 0 .. j−1.
+ * The temporary nature proxy (header). About 50 ms in Node for the whole country.
+ */
+function builtUpPrefix(trails: Trails, stops: StopCoords): Uint32Array[] {
+  const lat = Float64Array.from(stops, (s) => s.lat);
+  const lon = Float64Array.from(stops, (s) => s.lon);
+  const grid = buildStopGrid(lat, lon);
+  return trails.pieces.map((p) => {
+    const n = p.points.lat.length;
+    const pre = new Uint32Array(n + 1);
+    for (let i = 0; i < n; i++) {
+      const near = stopsNearPoint(
+        grid,
+        lat,
+        lon,
+        p.points.lat[i]!,
+        p.points.lon[i]!,
+        BUILT_UP_RADIUS_M,
+      );
+      pre[i + 1] = pre[i]! + (near.length >= BUILT_UP_MIN_STOPS ? 1 : 0);
+    }
+    return pre;
+  });
+}
+
+export function prepareTrails(trails: Trails, stops: StopCoords): PreparedTrails {
   const A = trails.accessPoints.length;
   const apStart = new Uint32Array(A + 1);
   let n = 0;
@@ -326,9 +424,9 @@ export function prepareTrails(trails: Trails): PreparedTrails {
       used[s.stop] = 1;
       k++;
     }
-  const stops: number[] = [];
+  const accessStops: number[] = [];
   used.forEach((u, s) => {
-    if (u) stops.push(s);
+    if (u) accessStops.push(s);
   });
   const N = trails.sections.length;
   const secFrom = new Uint32Array(N);
@@ -336,12 +434,38 @@ export function prepareTrails(trails: Trails): PreparedTrails {
   const secTrailM = new Float64Array(N);
   const secClimbM = new Float64Array(N);
   const secPiece = new Uint32Array(N);
+  const secLoM = new Float64Array(N);
+  const secHiM = new Float64Array(N);
+  const secBuiltUp = new Float64Array(N);
+  const secNature = new Float64Array(N);
+  const built = builtUpPrefix(trails, stops);
   trails.sections.forEach((s, i) => {
     secFrom[i] = s.from;
     secTo[i] = s.to;
     secTrailM[i] = s.trailM;
     secClimbM[i] = s.climbM;
-    secPiece[i] = trails.accessPoints[s.from]!.piece;
+    const a = trails.accessPoints[s.from]!;
+    const b = trails.accessPoints[s.to]!;
+    secPiece[i] = a.piece;
+    const lo = Math.min(a.point, b.point);
+    const hi = Math.max(a.point, b.point);
+    // (Hand-made test trails may leave out the pieces.)
+    const dist = trails.pieces[a.piece]?.points.distM;
+    secLoM[i] = dist?.[lo] ?? 0;
+    secHiM[i] = dist?.[hi] ?? s.trailM;
+    const pre = built[a.piece];
+    const share = pre && hi > lo ? (pre[hi]! - pre[lo]!) / (hi - lo) : 0;
+    secBuiltUp[i] = share;
+    secNature[i] = Math.max(NATURE_FLOOR, 1 - share);
+  });
+  const trailOf = new Map<number, number>();
+  const pieceTrail = Uint32Array.from(trails.pieces, (p) => {
+    let g = trailOf.get(p.relationId);
+    if (g === undefined) {
+      g = trailOf.size;
+      trailOf.set(p.relationId, g);
+    }
+    return g;
   });
   const pieceLength = new Float64Array(trails.pieces.length);
   const pieceIsLoop = new Uint8Array(trails.pieces.length);
@@ -360,9 +484,15 @@ export function prepareTrails(trails: Trails): PreparedTrails {
     secTrailM,
     secClimbM,
     secPiece,
-    accessStops: Uint32Array.from(stops),
+    accessStops: Uint32Array.from(accessStops),
     pieceLengthM: pieceLength,
     pieceIsLoop,
+    pieceTrail,
+    trailCount: trailOf.size,
+    secLoM,
+    secHiM,
+    secBuiltUp,
+    secNature,
   };
 }
 
@@ -382,11 +512,27 @@ export type SectionScan = {
   /** out.time is the arrival at the start stop, back.time the departure from the end stop:
    * back.time[to] − out.time[from] − hike. */
   margin: Float64Array;
-  /** hike / (hike + travel out + travel back). */
+  /** sectionScore() of the pair. */
   score: Float64Array;
   /** Sections with a pair that fits. */
   feasible: number;
 };
+
+/**
+ * The ranking score (DESIGN §6.4, first version; see the header):
+ * nature × min(1, hike / desired) × hike / (hike + travel out + travel back), all in minutes.
+ * Hikes shorter than `desired` (the middle of the hiking range) lose in proportion; the travel
+ * share favours hikes that are mostly hiking. `nature` is the temporary proxy (secNature).
+ */
+export function sectionScore(
+  nature: number,
+  hike: number,
+  desired: number,
+  travelOut: number,
+  travelBack: number,
+): number {
+  return nature * Math.min(1, hike / desired) * (hike / (hike + travelOut + travelBack));
+}
 
 /**
  * For every section, the best start stop × end stop pair (each access point has up to ~10
@@ -403,7 +549,8 @@ export function scanSections(
   hikeMin: number,
   hikeMax: number,
 ): SectionScan {
-  const { apStart, apStop, apWalkM, secFrom, secTo, secTrailM, secClimbM } = prep;
+  const { apStart, apStop, apWalkM, secFrom, secTo, secTrailM, secClimbM, secNature } = prep;
+  const desired = (hikeMin + hikeMax) / 2;
   const N = secFrom.length;
   const A = apStart.length - 1;
   const K = apStop.length;
@@ -456,6 +603,7 @@ export function scanSections(
     if (f0 === f1 || t0 === t1) continue;
     const trailM = secTrailM[i]!;
     const climbM = secClimbM[i]!;
+    const nature = secNature[i]!;
     let bestScore = -Infinity;
     let bestMargin = -Infinity;
     let bestHike = NaN;
@@ -472,7 +620,7 @@ export function scanSections(
         if (h < hikeMin || h > hikeMax) continue;
         const m = backT[kt]! - e - h;
         if (m < 0) continue;
-        const sc = h / (h + tout + backTravel[kt]!);
+        const sc = sectionScore(nature, h, desired, tout, backTravel[kt]!);
         if (sc > bestScore || (sc === bestScore && m > bestMargin)) {
           bestScore = sc;
           bestMargin = m;
@@ -565,7 +713,8 @@ export function tightenBack(
  * any line, from its boarding stop to its alighting stop that connects; walks as they are.
  * Unlike tightenBack this isn't held to the pattern or the route: the late trips between two
  * stops are often a pattern or route of their own (night trains), and holding to it would
- * mean waiting for the night. Never later than the legs' own arrival.
+ * mean waiting for the night. Never later than the legs' own arrival. The legs themselves:
+ * legsViaSameStops().
  */
 export function arrivalViaSameStops(
   ix: TimetableIndex,
@@ -573,25 +722,74 @@ export function arrivalViaSameStops(
   departure: number,
   transferMinutes = DEFAULT_TRANSFER_MINUTES,
 ): number {
+  const out = legsViaSameStops(ix, legs, departure, transferMinutes);
+  let ready = departure;
+  for (const leg of out) ready = leg.kind === 'walk' ? ready + leg.minutes : leg.arrival;
+  return ready;
+}
+
+/**
+ * The journey behind arrivalViaSameStops(): `legs` re-timed from `departure`, each ride moved
+ * to the first trip between its two stops that connects (any line), or kept when its own trip
+ * is earlier; walks start when the leg before them ends (at `departure` for a first walk).
+ */
+export function legsViaSameStops(
+  ix: TimetableIndex,
+  legs: readonly Leg[],
+  departure: number,
+  transferMinutes = DEFAULT_TRANSFER_MINUTES,
+): Leg[] {
+  const { tt } = ix;
+  const out: Leg[] = [];
   let ready = departure;
   let rode = false;
   for (const leg of legs) {
     if (leg.kind === 'walk') {
+      out.push({ ...leg, departure: ready, arrival: ready + leg.minutes });
       ready += leg.minutes;
       continue;
     }
     const at = earliestBetween(ix, leg.fromStop, leg.toStop, ready + (rode ? transferMinutes : 0));
     // The leg's own trip connects (every earlier leg got no later), so `at` is never worse.
-    ready = Math.min(at, leg.arrival);
+    if (at && at.arrival <= leg.arrival) {
+      const tb = tt.tripTimeStart[at.trip]!;
+      out.push({
+        ...leg,
+        route: tt.tripRoute[at.trip]!,
+        pattern: at.pattern,
+        trip: at.trip,
+        fromPos: at.fromPos,
+        toPos: at.toPos,
+        departure: tt.times[tb + at.fromPos]!,
+        arrival: at.arrival,
+      });
+      ready = at.arrival;
+    } else {
+      out.push(leg);
+      ready = leg.arrival;
+    }
     rode = true;
   }
-  return ready;
+  return out;
 }
 
-/** Earliest arrival at `to` on any trip leaving `from` at `ready` or later (Infinity: none). */
-function earliestBetween(ix: TimetableIndex, from: number, to: number, ready: number): number {
+type TripBetween = {
+  arrival: number;
+  pattern: number;
+  trip: number;
+  fromPos: number;
+  toPos: number;
+};
+
+/** The trip arriving first at `to` among those leaving `from` at `ready` or later (null: none). */
+function earliestBetween(
+  ix: TimetableIndex,
+  from: number,
+  to: number,
+  ready: number,
+): TripBetween | null {
   const { tt } = ix;
-  let best = Infinity;
+  let best: TripBetween | null = null;
   for (let i = ix.stopPatStart[from]!; i < ix.stopPatStart[from + 1]!; i++) {
     const p = ix.stopPatPattern[i]!;
     const t0 = tt.patternTripStart[p]!;
@@ -616,7 +814,9 @@ function earliestBetween(ix: TimetableIndex, from: number, to: number, ready: nu
       if (tt.times[tt.tripTimeStart[mid]! + fromPos]! >= ready) hi = mid;
       else lo = mid + 1;
     }
-    if (lo < t1) best = Math.min(best, tt.times[tt.tripTimeStart[lo]! + toPos]!);
+    if (lo >= t1) continue;
+    const arrival = tt.times[tt.tripTimeStart[lo]! + toPos]!;
+    if (!best || arrival < best.arrival) best = { arrival, pattern: p, trip: lo, fromPos, toPos };
   }
   return best;
 }
@@ -842,6 +1042,7 @@ export function searchHikes(
       originStops,
       feasibleSections: 0,
       feasiblePieces: 0,
+      feasibleTrails: 0,
       homeBy,
       elapsedMs: timings.total,
       timings,
@@ -899,38 +1100,45 @@ export function searchHikes(
   }
   if (!fwd || !bwd) throw new Error('searchHikes: no RAPTOR runs');
 
-  // 4–5. Sections: hiking range, margin, then the best per piece.
+  // 4–5. Sections: hiking range, margin, then the best per trail (OSM relation).
   t = now();
-  const scan = scanSections(prep, fwd, bwd, params.hikeMinutes.min, params.hikeMinutes.max);
-  const { secPiece } = prep;
-  const P = trails.pieces.length;
-  const pieceBest = new Int32Array(P).fill(-1);
-  const pieceScore = new Float64Array(P);
+  const range = params.hikeMinutes;
+  const scan = scanSections(prep, fwd, bwd, range.min, range.max);
+  const { secPiece, pieceTrail } = prep;
+  const G = prep.trailCount;
+  const trailBest = new Int32Array(G).fill(-1);
+  const trailScore = new Float64Array(G);
+  const pieceSeen = new Uint8Array(trails.pieces.length);
   const feasibleSections = scan.feasible;
+  let feasiblePieces = 0;
   for (let i = 0; i < scan.fromIdx.length; i++) {
     if (scan.fromIdx[i]! < 0) continue;
     const score = scan.score[i]!;
     const p = secPiece[i]!;
+    if (!pieceSeen[p]) {
+      pieceSeen[p] = 1;
+      feasiblePieces++;
+    }
+    const g = pieceTrail[p]!;
     // Ties keep the lower section index (sections are scanned in order).
-    if (pieceBest[p] === -1 || score > pieceScore[p]!) {
-      pieceBest[p] = i;
-      pieceScore[p] = score;
+    if (trailBest[g] === -1 || score > trailScore[g]!) {
+      trailBest[g] = i;
+      trailScore[g] = score;
     }
   }
   const ranked: number[] = [];
-  for (let p = 0; p < P; p++) if (pieceBest[p]! >= 0) ranked.push(p);
-  const feasiblePieces = ranked.length;
-  ranked.sort((a, b) => pieceScore[b]! - pieceScore[a]! || pieceBest[a]! - pieceBest[b]!);
+  for (let g = 0; g < G; g++) if (trailBest[g]! >= 0) ranked.push(g);
+  const feasibleTrails = ranked.length;
+  ranked.sort((a, b) => trailScore[b]! - trailScore[a]! || trailBest[a]! - trailBest[b]!);
+  const shown = ranked.slice(0, params.limit ?? DEFAULT_RESULT_LIMIT);
+  const others = otherOptions(prep, scan, shown, trailBest);
   timings.sections = now() - t;
 
-  // 6. Journeys and names for the results shown.
+  // 6. Journeys and names for the results shown (and their other options).
   t = now();
   const isFriday = weekdayOf(params.date) === 5;
-  const hits = ranked.slice(0, params.limit ?? DEFAULT_RESULT_LIMIT).map((p) => {
-    const i = pieceBest[p]!;
-    const fi = scan.fromIdx[i]!;
-    const ti = scan.toIdx[i]!;
-    return buildHit({
+  const hitFor = (i: number): SearchHit =>
+    buildHit({
       ctx,
       outs,
       backs,
@@ -942,25 +1150,215 @@ export function searchHikes(
       limit,
       mode,
       section: i,
-      fi,
-      ti,
+      fi: scan.fromIdx[i]!,
+      ti: scan.toIdx[i]!,
       hikeMinutes: scan.hike[i]!,
-      score: pieceScore[p]!,
+      score: scan.score[i]!,
       isFriday,
     });
+  const hits = shown.map((g, r) => {
+    const hit = hitFor(trailBest[g]!);
+    hit.otherOptions = others[r]!.map(hitFor);
+    return hit;
   });
   timings.results = now() - t;
-  timings.total = now() - t0;
-  return {
+
+  const result: SearchResult = {
     date: params.date,
     hits,
     originStops: near.length,
     feasibleSections,
     feasiblePieces,
+    feasibleTrails,
     homeBy,
-    elapsedMs: timings.total,
+    elapsedMs: 0,
     timings,
   };
+  if (hits.length === 0)
+    result.relaxations = relax({
+      ctx,
+      params,
+      homeBy,
+      outs,
+      backs,
+      fwd,
+      bwd,
+      near,
+      originWalk,
+      mode,
+      raptorOptions,
+    });
+  timings.total = now() - t0;
+  result.elapsedMs = timings.total;
+  return result;
+}
+
+/**
+ * For each shown trail (rank r: shown[r]), up to MAX_OTHER_OPTIONS more of its feasible
+ * sections, best score first, each on a stretch that overlaps no chosen section (the best one
+ * included) by more than OTHER_OPTION_MAX_OVERLAP of the shorter of the two. So the reverse
+ * direction and other stop choices for the same stretch don't count as other options.
+ */
+function otherOptions(
+  prep: PreparedTrails,
+  scan: SectionScan,
+  shown: readonly number[],
+  trailBest: Int32Array,
+): number[][] {
+  const { secPiece, pieceTrail, secLoM, secHiM, pieceIsLoop, pieceLengthM: lap } = prep;
+  const rankOf = new Int32Array(prep.trailCount).fill(-1);
+  shown.forEach((g, r) => {
+    rankOf[g] = r;
+  });
+  const candidates: number[][] = shown.map(() => []);
+  for (let i = 0; i < scan.fromIdx.length; i++) {
+    if (scan.fromIdx[i]! < 0) continue;
+    const g = pieceTrail[secPiece[i]!]!;
+    const r = rankOf[g]!;
+    if (r >= 0 && trailBest[g] !== i) candidates[r]!.push(i);
+  }
+  const overlaps = (a: number, b: number): boolean => {
+    const p = secPiece[a]!;
+    if (secPiece[b] !== p) return false;
+    const shorter = Math.min(secHiM[a]! - secLoM[a]!, secHiM[b]! - secLoM[b]!);
+    // A loop's sections can sit a lap apart on its repeated stretch: the same ground.
+    const shifts = pieceIsLoop[p] ? [-lap[p]!, 0, lap[p]!] : [0];
+    return shifts.some(
+      (d) =>
+        Math.min(secHiM[a]!, secHiM[b]! + d) - Math.max(secLoM[a]!, secLoM[b]! + d) >
+        OTHER_OPTION_MAX_OVERLAP * shorter,
+    );
+  };
+  return candidates.map((list, r) => {
+    list.sort((a, b) => scan.score[b]! - scan.score[a]! || a - b);
+    const chosen = [trailBest[shown[r]!]!];
+    for (const i of list) {
+      if (chosen.length > MAX_OTHER_OPTIONS) break;
+      if (!chosen.some((c) => overlaps(c, i))) chosen.push(i);
+    }
+    return chosen.slice(1);
+  });
+}
+
+type RelaxInput = {
+  ctx: SearchContext;
+  params: SearchParams;
+  homeBy: number;
+  outs: RaptorResult[];
+  backs: RaptorResult[];
+  fwd: StopChoice;
+  bwd: StopChoice;
+  near: readonly { stop: number; minutes: number }[];
+  originWalk: Int32Array;
+  mode: TransportLimitMode;
+  raptorOptions: { maxRides: number; transferMinutes: number };
+};
+
+/** How far relax() relaxes each input, minutes. */
+export const RELAX_TRANSPORT_MINUTES = 60;
+export const RELAX_HIKE_MINUTES = 60;
+export const RELAX_DEPARTURE_MINUTES = 120;
+
+/**
+ * When nothing fits: how many trails would, relaxing one input at a time (the empty state's
+ * suggestions). Reuses the search's RAPTOR runs where it can: a longer transport limit only
+ * re-chooses the journeys, a wider hiking range only re-scans; a later home-by (the end of the
+ * day) adds one backward run, an earlier departure one forward run.
+ */
+function relax(x: RelaxInput): Relaxation[] {
+  const { ctx, params, near, originWalk, mode, raptorOptions } = x;
+  const { index: ix, trails: prep } = ctx;
+  const stops = prep.accessStops;
+  const transfer = raptorOptions.transferMinutes;
+  const limit = params.maxTransportMinutes;
+  const range = params.hikeMinutes;
+  const chooseAll = (runs: RaptorResult[], lim: number, isForward: boolean): StopChoice => {
+    let into: StopChoice | undefined;
+    runs.forEach((r, k) => {
+      const c = chooseJourneys(ix, r, stops, originWalk, lim, mode, transfer, into);
+      if (into) mergeChoices(into, c, k, stops, isForward);
+      else into = c;
+    });
+    if (!into) throw new Error('relax: no runs');
+    return into;
+  };
+  const copy = (c: StopChoice): StopChoice => ({
+    time: c.time.slice(),
+    rides: c.rides.slice(),
+    home: c.home.slice(),
+    run: c.run.slice(),
+  });
+  const trailsFitting = (f: StopChoice, b: StopChoice, lo: number, hi: number): number => {
+    const scan = scanSections(prep, f, b, lo, hi);
+    const seen = new Uint8Array(prep.trailCount);
+    let n = 0;
+    for (let i = 0; i < scan.fromIdx.length; i++) {
+      if (scan.fromIdx[i]! < 0) continue;
+      const g = prep.pieceTrail[prep.secPiece[i]!]!;
+      if (!seen[g]) {
+        seen[g] = 1;
+        n++;
+      }
+    }
+    return n;
+  };
+  const seeds = (time: (walk: number) => number): Seed[] =>
+    near.map((n) => ({ stop: n.stop, time: time(n.minutes), walkMinutes: n.minutes }));
+  const out: Relaxation[] = [];
+
+  const maxTransportMinutes = limit + RELAX_TRANSPORT_MINUTES;
+  const f1 = chooseAll(x.outs, maxTransportMinutes, true);
+  const b1 = chooseAll(x.backs, maxTransportMinutes, false);
+  out.push({
+    kind: 'transport',
+    maxTransportMinutes,
+    trails: trailsFitting(f1, b1, range.min, range.max),
+  });
+
+  const hikeMinutes = {
+    min: Math.max(0, range.min - RELAX_HIKE_MINUTES),
+    max: range.max + RELAX_HIKE_MINUTES,
+  };
+  out.push({
+    kind: 'hikeRange',
+    hikeMinutes,
+    trails: trailsFitting(x.fwd, x.bwd, hikeMinutes.min, hikeMinutes.max),
+  });
+
+  const end = dayEnd(ix.tt);
+  if (x.homeBy < end) {
+    const r = backward(
+      ix,
+      seeds((w) => end - w),
+      raptorOptions,
+    );
+    const b = copy(x.bwd);
+    const c = chooseJourneys(ix, r, stops, originWalk, limit, mode, transfer, b);
+    mergeChoices(b, c, 0, stops, false);
+    out.push({
+      kind: 'homeBy',
+      homeBy: end,
+      trails: trailsFitting(x.fwd, b, range.min, range.max),
+    });
+  }
+
+  const earliestDeparture = Math.max(0, params.earliestDeparture - RELAX_DEPARTURE_MINUTES);
+  if (earliestDeparture < params.earliestDeparture) {
+    const r = forward(
+      ix,
+      seeds((w) => earliestDeparture + w),
+      raptorOptions,
+    );
+    const f = copy(x.fwd);
+    const c = chooseJourneys(ix, r, stops, originWalk, limit, mode, transfer, f);
+    mergeChoices(f, c, 0, stops, true);
+    out.push({
+      kind: 'departure',
+      earliestDeparture,
+      trails: trailsFitting(f, x.bwd, range.min, range.max),
+    });
+  }
+  return out;
 }
 
 type HitInput = {
@@ -1108,10 +1506,13 @@ function buildHit(x: HitInput): SearchHit {
   // Without a ride (the hike ends near home) walk home at once.
   const reachedLast = backLegs.at(-1)?.arrival ?? arriveEnd;
   const homeArrival = reachedLast + x.originWalk[lastStop]!;
-  // Leaving the end stop as soon as the hike is done, on the same lines.
-  const homeIfLeaveAfterHike =
-    arrivalViaSameStops(ix, backLegs, arriveEnd, transfer) + x.originWalk[lastStop]!;
-  const legsBack: SearchLeg[] = [
+  // Leaving the end stop as soon as the hike is done, between the same stops (any line).
+  const afterLegs = legsViaSameStops(ix, backLegs, arriveEnd, transfer);
+  let reachedAfter = arriveEnd;
+  for (const l of afterLegs)
+    reachedAfter = l.kind === 'walk' ? reachedAfter + l.minutes : l.arrival;
+  const homeIfLeaveAfterHike = reachedAfter + x.originWalk[lastStop]!;
+  const homeward = (legs: readonly Leg[], reached: number, home: number): SearchLeg[] => [
     {
       kind: 'walk',
       from: { kind: 'trail' },
@@ -1121,17 +1522,19 @@ function buildHit(x: HitInput): SearchHit {
       minutes: walkFromTrailMinutes,
       meters: walkFromTrailM,
     },
-    ...convert(backLegs),
+    ...convert(legs),
     {
       kind: 'walk',
       from: place(lastStop),
       to: { kind: 'origin' },
-      departure: reachedLast,
-      arrival: homeArrival,
+      departure: reached,
+      arrival: home,
       minutes: x.originWalk[lastStop]!,
       meters: originWalkM(lastStop),
     },
   ];
+  const legsBack = homeward(backLegs, reachedLast, homeArrival);
+  const legsAfterHike = homeward(afterLegs, reachedAfter, homeIfLeaveAfterHike);
 
   const lines = (legs: SearchLeg[]) => legs.flatMap((l) => (l.kind === 'ride' ? [l.line] : []));
   const hit: SearchHit = {
@@ -1166,12 +1569,15 @@ function buildHit(x: HitInput): SearchHit {
     travelOutMinutes: arriveStart - leaveHome,
     travelBackMinutes: backLegs.length > 0 ? homeArrival - lastRideHome : x.originWalk[lastStop]!,
     score: x.score,
+    builtUpShare: prep.secBuiltUp[x.section]!,
     ridesOut: outLegs.filter((l) => l.kind === 'ride').length,
     ridesBack: backLegs.filter((l) => l.kind === 'ride').length,
     linesOut: lines(legsOut),
     linesBack: lines(legsBack),
     legsOut,
     legsBack,
+    legsAfterHike,
+    otherOptions: [],
     lastBusWarning: margin < LAST_BUS_WARNING_MINUTES,
     isFriday: x.isFriday,
   };

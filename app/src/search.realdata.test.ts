@@ -34,6 +34,7 @@ const hasData = manifest?.trails !== undefined && manifest.days.length > 0;
 /** Tomorrow in the build (the second day), and the first Friday if there is one. */
 const weekday = manifest?.days[1]?.date ?? manifest?.days[0]?.date ?? '';
 const friday = manifest?.days.find((d) => weekdayOf(d.date) === 5)?.date;
+const saturday = manifest?.days.find((d) => weekdayOf(d.date) === 6)?.date;
 
 const AZRIELI = { lat: 32.0745, lon: 34.792 };
 const paramsFor = (date: string): SearchParams => ({
@@ -64,12 +65,55 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
     context(weekday);
   });
 
-  it(`from Azrieli on ${weekday}: every itinerary hangs together`, () => {
-    const params = paramsFor(weekday);
-    const r = searchHikes(context(weekday), params);
-    expect(r.hits.length).toBeGreaterThan(10);
-    for (const h of r.hits) expect(itineraryProblems(h, params, r.homeBy), h.name).toEqual([]);
-    expect(new Set(r.hits.map((h) => h.piece)).size).toBe(r.hits.length);
+  /** Every result and every other option: the itinerary hangs together. */
+  const expectSound = (r: SearchResult, params: SearchParams) => {
+    for (const h of r.hits) {
+      expect(itineraryProblems(h, params, r.homeBy), h.name).toEqual([]);
+      for (const o of h.otherOptions) {
+        expect(o.relationId).toBe(h.relationId);
+        expect(o.otherOptions).toEqual([]);
+        expect(
+          itineraryProblems(o, params, r.homeBy),
+          `${h.name}, option ${String(o.section)}`,
+        ).toEqual([]);
+      }
+    }
+  };
+
+  it.each([
+    ['23:00 (the form default)', 23 * 60],
+    ['the end of the day', undefined],
+  ])(
+    `from Azrieli on ${weekday}, home by %s: itineraries hang together, one result per trail`,
+    (_, homeBy) => {
+      const params = { ...paramsFor(weekday), ...(homeBy === undefined ? {} : { homeBy }) };
+      const r = searchHikes(context(weekday), params);
+      expect(r.hits.length).toBeGreaterThan(10);
+      expectSound(r, params);
+      expect(r.hits.some((h) => h.otherOptions.length > 0)).toBe(true);
+      expect(new Set(r.hits.map((h) => h.relationId)).size).toBe(r.hits.length);
+      // The temporary nature proxy keeps mostly built-up sections out of the top 10.
+      for (const h of r.hits.slice(0, 10)) expect(h.builtUpShare, h.name).toBeLessThan(0.5);
+    },
+  );
+
+  it.skipIf(saturday === undefined)(`from Azrieli on Saturday ${String(saturday)}`, () => {
+    const date = saturday ?? '';
+    const params = { ...paramsFor(date), homeBy: 23 * 60 };
+    const r = searchHikes(context(date), params);
+    expectSound(r, params);
+    const thursday = searchHikes(context(weekday), { ...paramsFor(weekday), homeBy: 23 * 60 });
+    expect(r.feasibleTrails).toBeLessThan(thursday.feasibleTrails / 2);
+    // Home by 17:00, before Shabbat ends: nothing, and the empty state's suggestions.
+    const early = { ...params, homeBy: 17 * 60 };
+    const r2 = searchHikes(context(date), early);
+    expect(r2.hits).toEqual([]);
+    expect(r2.relaxations?.map((x) => x.kind)).toEqual([
+      'transport',
+      'hikeRange',
+      'homeBy',
+      'departure',
+    ]);
   });
 
   it.skipIf(friday === undefined)(`from Azrieli on Friday ${String(friday)}`, () => {
@@ -77,14 +121,14 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
     const params = paramsFor(date);
     const r = searchHikes(context(date), params);
     expect(r.hits.length).toBeGreaterThan(0);
-    for (const h of r.hits) {
-      expect(itineraryProblems(h, params, r.homeBy), h.name).toEqual([]);
-      expect(h.isFriday).toBe(true);
-    }
+    expectSound(r, params);
+    for (const h of r.hits) expect(h.isFriday).toBe(true);
+    // The last rides home are before Shabbat: many results get the warning.
+    expect(r.hits.some((h) => h.lastBusWarning)).toBe(true);
     // With a home-by time, nothing comes home later.
     const early = { ...params, homeBy: 18 * 60 };
     const r2 = searchHikes(context(date), early);
-    for (const h of r2.hits) expect(itineraryProblems(h, early, 18 * 60), h.name).toEqual([]);
+    expectSound(r2, early);
   });
 
   it('the section scan agrees with the stop-pair reference on every section', () => {
@@ -106,7 +150,7 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
     let timed = 0;
     let mismatches = 0;
     prep.trails.sections.forEach((s, i) => {
-      const ref = sectionPairReference(prep.trails, s, f, b, 180, 360);
+      const ref = sectionPairReference(prep.trails, s, f, b, 180, 360, prep.secNature[i] ?? NaN);
       if (!ref) {
         if (scan.fromIdx[i] !== -1) mismatches++;
         return;

@@ -114,7 +114,11 @@ describe('DataEngine.load', () => {
     const day = sample.days[0];
     if (!day) throw new Error('no day');
     const pure = searchHikes(
-      { meta: sample.meta, trails: prepareTrails(sample.trails), index: buildIndex(day) },
+      {
+        meta: sample.meta,
+        trails: prepareTrails(sample.trails, sample.meta.stops),
+        index: buildIndex(day),
+      },
       params,
     );
     expect(viaEngine.hits.length).toBeGreaterThan(0);

@@ -1,5 +1,5 @@
 import { useRef, useState, type SyntheticEvent } from 'react';
-import type { Manifest } from '@trail-transit/shared';
+import { weekdayOf, type Manifest } from '@trail-transit/shared';
 import { t } from '../i18n.ts';
 import { CITIES } from './cities.ts';
 import { duration } from './format.ts';
@@ -142,6 +142,11 @@ export function SearchForm(props: {
             </option>
           ))}
         </select>
+        {props.date !== '' && weekdayOf(props.date) === 6 && (
+          <span className="hint warn" data-testid="saturday">
+            {t('results.saturday')}
+          </span>
+        )}
       </label>
 
       <fieldset className="field location">

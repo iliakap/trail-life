@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { backward, forward, journey, UNREACHED_BACKWARD, UNREACHED_FORWARD } from './raptor.ts';
 import {
   arrivalViaSameStops,
+  BUILT_UP_MIN_STOPS,
   chooseJourneys,
+  legsViaSameStops,
+  MAX_OTHER_OPTIONS,
+  NATURE_FLOOR,
+  sectionScore,
   journeyOptions,
   dayEnd,
   prepareTrails,
@@ -30,7 +35,11 @@ async function sampleContext(day = 0): Promise<SearchContext> {
   const sample = await sampleDataset();
   const tt = sample.days[day];
   if (!tt) throw new Error('no day');
-  return { meta: sample.meta, trails: prepareTrails(sample.trails), index: buildIndex(tt) };
+  return {
+    meta: sample.meta,
+    trails: prepareTrails(sample.trails, sample.meta.stops),
+    index: buildIndex(tt),
+  };
 }
 
 const sampleParams: SearchParams = {
@@ -42,13 +51,15 @@ const sampleParams: SearchParams = {
 };
 
 describe('searchHikes on the sample dataset', () => {
-  it('finds hikes whose itineraries hang together, one per piece, ranked', async () => {
+  it('finds hikes whose itineraries hang together, one per trail, ranked', async () => {
     const ctx = await sampleContext();
     const r = searchHikes(ctx, sampleParams);
     expect(r.originStops).toBeGreaterThan(0);
     expect(r.hits.length).toBeGreaterThan(0);
-    for (const h of r.hits) expect(itineraryProblems(h, sampleParams, r.homeBy)).toEqual([]);
-    expect(new Set(r.hits.map((h) => h.piece)).size).toBe(r.hits.length);
+    for (const h of r.hits)
+      for (const x of [h, ...h.otherOptions])
+        expect(itineraryProblems(x, sampleParams, r.homeBy)).toEqual([]);
+    expect(new Set(r.hits.map((h) => h.relationId)).size).toBe(r.hits.length);
     for (let i = 1; i < r.hits.length; i++)
       expect(r.hits[i - 1]?.score).toBeGreaterThanOrEqual(r.hits[i]?.score ?? 0);
     const h = r.hits[0];
@@ -91,6 +102,69 @@ describe('searchHikes on the sample dataset', () => {
     expect(r.hits.some((h) => h.lastBusWarning)).toBe(true);
   });
 
+  it('gives one result per trail (relation), with other stretches as options', async () => {
+    const ctx = await sampleContext();
+    const one = searchHikes(ctx, sampleParams);
+    const pieces = new Set(one.hits.map((h) => h.piece));
+    expect(pieces.size).toBeGreaterThan(1);
+    // Make every piece part of one relation: a single result, the best, with the best of the
+    // other piece among its options.
+    const trails = ctx.trails.trails;
+    const merged = {
+      ...trails,
+      pieces: trails.pieces.map((p) => ({ ...p, relationId: 42 })),
+    };
+    const ctx2 = { ...ctx, trails: prepareTrails(merged, ctx.meta.stops) };
+    const r = searchHikes(ctx2, sampleParams);
+    expect(r.hits).toHaveLength(1);
+    expect(r.feasibleTrails).toBe(1);
+    expect(r.feasiblePieces).toBe(pieces.size);
+    const hit = r.hits[0];
+    expect(hit?.section).toBe(one.hits[0]?.section);
+    const options = hit?.otherOptions ?? [];
+    expect(options.length).toBeGreaterThan(0);
+    expect(options.length).toBeLessThanOrEqual(MAX_OTHER_OPTIONS);
+    expect(options.map((o) => o.piece)).toContain(one.hits[1]?.piece);
+    for (const o of options) {
+      expect(o.relationId).toBe(42);
+      expect(o.otherOptions).toEqual([]);
+      expect(o.score).toBeLessThanOrEqual(hit?.score ?? 0);
+      expect(itineraryProblems(o, sampleParams, r.homeBy)).toEqual([]);
+    }
+    // Every option is on another stretch: no two of them share more than half of the shorter.
+    const all = [hit, ...options].flatMap((h) => (h ? [h] : []));
+    const span = (h: (typeof all)[number]) =>
+      [ctx2.trails.secLoM[h.section] ?? 0, ctx2.trails.secHiM[h.section] ?? 0] as const;
+    for (const a of all)
+      for (const b of all) {
+        if (a === b || a.piece !== b.piece) continue;
+        const [a0, a1] = span(a);
+        const [b0, b1] = span(b);
+        expect(Math.min(a1, b1) - Math.max(a0, b0)).toBeLessThanOrEqual(
+          0.5 * Math.min(a1 - a0, b1 - b0),
+        );
+      }
+  });
+
+  it('suggests relaxed inputs when nothing fits', async () => {
+    const ctx = await sampleContext();
+    // The sample's hikes are under 2 h: 2.5–3.3 h fits nothing, 1.5–4.3 h does.
+    const r = searchHikes(ctx, { ...sampleParams, hikeMinutes: { min: 150, max: 200 } });
+    expect(r.hits).toEqual([]);
+    // No home-by given: it's already the end of the day, so no 'homeBy' suggestion.
+    expect(r.relaxations?.map((x) => x.kind)).toEqual(['transport', 'hikeRange', 'departure']);
+    const wider = r.relaxations?.find((x) => x.kind === 'hikeRange');
+    expect(wider).toMatchObject({ hikeMinutes: { min: 90, max: 260 } });
+    expect(wider?.trails).toBeGreaterThan(0);
+    // Home by 12:00 fits nothing; home by the end of the day does.
+    const early = searchHikes(ctx, { ...sampleParams, homeBy: 12 * 60 });
+    expect(early.hits).toEqual([]);
+    const later = early.relaxations?.find((x) => x.kind === 'homeBy');
+    expect(later?.trails).toBeGreaterThan(0);
+    // With results, no relaxations.
+    expect(searchHikes(ctx, sampleParams).relaxations).toBeUndefined();
+  });
+
   it('finds nothing without stops near the origin', async () => {
     const ctx = await sampleContext();
     const r = searchHikes(ctx, { ...sampleParams, origin: { lat: 29.55, lon: 34.95 } });
@@ -120,7 +194,7 @@ describe('searchHikes on the sample dataset', () => {
       const scan = scanSections(prep, f, b, lo, hi);
       let timed = 0;
       prep.trails.sections.forEach((s, i) => {
-        const ref = sectionPairReference(prep.trails, s, f, b, lo, hi);
+        const ref = sectionPairReference(prep.trails, s, f, b, lo, hi, prep.secNature[i] ?? NaN);
         if (!ref) {
           expect(scan.fromIdx[i]).toBe(-1);
           return;
@@ -166,7 +240,7 @@ describe('searchHikes on the sample dataset', () => {
       sections: [{ from: 0, to: 1, trailM: 8000, climbM: 300 }],
     };
     const section = trails.sections[0] ?? { from: 0, to: 1, trailM: 0, climbM: 0 };
-    const prep = prepareTrails(trails);
+    const prep = prepareTrails(trails, []);
     const U = UNREACHED_FORWARD;
     const B = UNREACHED_BACKWARD;
     // Each end alone (sectionTiming) picks stops 1 and 3: the most time on the trail, but
@@ -183,7 +257,7 @@ describe('searchHikes on the sample dataset', () => {
     const scan = scanSections(prep, out, back, 120, 180);
     expect([scan.fromIdx[0], scan.toIdx[0], scan.hike[0]]).toEqual([1, 2, 171]);
     expect(scan.margin[0]).toBe(1020 - 570 - 171);
-    expect(sectionPairReference(trails, section, out, back, 120, 180)).toMatchObject({
+    expect(sectionPairReference(trails, section, out, back, 120, 180, 1)).toMatchObject({
       fromStop: 1,
       toStop: 2,
     });
@@ -347,6 +421,19 @@ describe('home if leaving right after the hike', () => {
     expect(arrivalViaSameStops(net.index, legs, net.time('14:01'))).toBe(net.time('15:50'));
     expect(arrivalViaSameStops(net.index, legs, net.time('15:01'))).toBe(net.time('15:50'));
     expect(arrivalViaSameStops(net.index, legs, net.time('15:06'))).toBe(net.time('23:50'));
+    // The legs behind it: line 1 at 14:00 (B at 14:20), then line 2 at 14:30.
+    const after = legsViaSameStops(net.index, legs, net.time('13:55'));
+    expect(after.map((l) => (l.kind === 'ride' ? [l.departure, l.arrival] : l.kind))).toEqual([
+      [net.time('14:00'), net.time('14:20')],
+      [net.time('14:30'), net.time('14:50')],
+    ]);
+    // Line 3 (via D) at 15:05 when leaving after 15:01; its own route and pattern.
+    const viaD = legsViaSameStops(net.index, legs, net.time('15:01'))[0];
+    expect(viaD).toMatchObject({
+      kind: 'ride',
+      route: net.route('3'),
+      departure: net.time('15:05'),
+    });
   });
 });
 
@@ -478,6 +565,68 @@ describe('searchRuns', () => {
     const all = new Set(searchRuns(p, 29 * 60 + 3, 'extraRuns').deadlines);
     for (const h of [14, 16, 18, 20, 22, 24])
       for (const d of searchRuns(p, h * 60, 'extraRuns').deadlines) expect(all.has(d)).toBe(true);
+  });
+});
+
+describe('score and the temporary nature proxy', () => {
+  it('scores per DESIGN §6.4', () => {
+    // 240 min hike, desired 270, 30 + 30 min travel, nature 0.5.
+    expect(sectionScore(0.5, 240, 270, 30, 30)).toBeCloseTo(0.5 * (240 / 270) * (240 / 300), 12);
+    expect(sectionScore(1, 300, 270, 0, 0)).toBe(1);
+  });
+
+  it('measures the share of a section near dense stops', () => {
+    // A 2 km straight piece north along lon 34.8; BUILT_UP_MIN_STOPS stops next to its first
+    // kilometre (spread along it), none near the second.
+    const n = 41;
+    const lat = Float64Array.from({ length: n }, (_, i) => 31.5 + (i * 50) / 111_195);
+    const piece: TrailPiece = {
+      relationId: 1,
+      name: 'x',
+      nameGenerated: false,
+      nameEnGenerated: false,
+      colour: '',
+      network: '',
+      points: {
+        lat,
+        lon: new Float64Array(n).fill(34.8),
+        distM: Float64Array.from({ length: n }, (_, i) => i * 50),
+        climbFwdM: new Float64Array(n),
+        climbBwdM: new Float64Array(n),
+      },
+    };
+    // Stops 100 m east of points 0..20, every 5 points: within 400 m of the first ~1.2 km.
+    const stops = Array.from({ length: BUILT_UP_MIN_STOPS * 2 }, (_, k) => ({
+      lat: lat[Math.min(20, Math.floor((k * 20) / (BUILT_UP_MIN_STOPS * 2 - 1)))] ?? 0,
+      lon: 34.8 + 100 / 95_000,
+    }));
+    const trails: Trails = {
+      numbering: '0123456789abcdef',
+      stopCount: stops.length,
+      pieces: [piece],
+      accessPoints: [
+        { piece: 0, point: 0, stops: [{ stop: 0, walkM: 130 }] },
+        { piece: 0, point: 20, stops: [{ stop: 1, walkM: 130 }] },
+        { piece: 0, point: 40, stops: [{ stop: 1, walkM: 1500 }] },
+      ],
+      sections: [
+        { from: 0, to: 2, trailM: 2000, climbM: 0 },
+        { from: 2, to: 1, trailM: 1000, climbM: 0 },
+      ],
+    };
+    const prep = prepareTrails(trails, stops);
+    const whole = prep.secBuiltUp[0] ?? NaN;
+    expect(whole).toBeGreaterThan(0.4);
+    expect(whole).toBeLessThan(0.8);
+    expect(prep.secNature[0]).toBeCloseTo(1 - whole, 12);
+    expect(prep.secBuiltUp[1]).toBeLessThan(0.3);
+    expect([prep.secLoM[1], prep.secHiM[1]]).toEqual([1000, 2000]);
+    // Fully built-up never goes below the floor.
+    const dense = prepareTrails(trails, [
+      ...stops,
+      ...stops.map((s) => ({ ...s, lat: s.lat + 0.0095 })),
+    ]);
+    expect(dense.secNature[0]).toBeGreaterThanOrEqual(NATURE_FLOOR);
   });
 });
 

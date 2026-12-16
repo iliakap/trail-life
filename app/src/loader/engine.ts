@@ -209,6 +209,7 @@ export class DataEngine {
           accessPoints: [],
           sections: [],
         },
+        parsedMeta.stops,
       );
     }
     const meta = this.#meta;
