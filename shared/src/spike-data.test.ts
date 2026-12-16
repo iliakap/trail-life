@@ -68,6 +68,8 @@ function decodeSpikeTimetable(bytes: Uint8Array, date: number, routeCount: numbe
 
 // What spike/run.ts printed for these places (DESIGN §7): earliest arrival leaving Azrieli at
 // 08:00, its lines, and the latest departure home for 23:00 with its lines ('' = a train).
+// Since the tie-break rule (on equal arrival, prefer the later departure from home), the chosen
+// lines can differ from the spike's while the times match (Eilat out: 345 + 390, was 60 + 390).
 const EXPECTED = [
   { city: 'קרית שמונה', arrive: '10:40', out: ['845'], leave: '20:04', back: ['542', '984', '1'] },
   { city: 'ירושלים', arrive: '08:44', out: ['490'], leave: '22:01', back: [''] },
@@ -79,7 +81,7 @@ const EXPECTED = [
     back: ['370', '501'],
   },
   { city: 'מצפה רמון', arrive: '11:09', out: ['', '64'], leave: '19:17', back: ['65', ''] },
-  { city: 'אילת', arrive: '13:18', out: ['60', '390'], leave: '18:15', back: ['399', '238'] },
+  { city: 'אילת', arrive: '13:18', out: ['345', '390'], leave: '18:15', back: ['399', '238'] },
   {
     city: 'מגדל העמק',
     arrive: '09:42',
