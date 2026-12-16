@@ -1,12 +1,20 @@
-// Publish the site: `pnpm deploy:site [--days N] [--skip-check] [--skip-data] [--dry-run] [--remote NAME]`.
+// Publish the site: `pnpm deploy:site [--days N] [--skip-check] [--skip-data] [--dry-run] [--allow-dirty] [--remote NAME]`.
 /* global process */
 // Runs the checks, builds data + app, assembles dist/site and force-pushes it to the `gh-pages`
 // branch of the remote as ONE orphan commit (the branch is replaced, history never grows).
 // Nothing generated is committed to main. DESIGN §9 step 8.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  readFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -19,6 +27,7 @@ const { values } = parseArgs({
     'skip-check': { type: 'boolean', default: false },
     'skip-data': { type: 'boolean', default: false },
     'dry-run': { type: 'boolean', default: false },
+    'allow-dirty': { type: 'boolean', default: false },
     remote: { type: 'string', default: 'origin' },
   },
 });
@@ -37,13 +46,25 @@ function out(cmd, args, opts = {}) {
 const days = Number(values.days);
 if (!Number.isInteger(days) || days < 1 || days > 30) throw new Error('--days must be 1..30');
 
-// Resolve the remote: a configured remote name, otherwise a URL or path.
+// Resolve the remote: a configured remote name, a URL, or an existing absolute path.
 let remoteUrl;
 try {
   remoteUrl = out('git', ['remote', 'get-url', values.remote]);
 } catch {
-  remoteUrl = values.remote;
+  const v = values.remote;
+  const isUrl = /^(https?|ssh|git|file):\/\//.test(v) || v.startsWith('git@');
+  if (isUrl) remoteUrl = v;
+  else if (isAbsolute(v) && existsSync(resolve(v))) remoteUrl = resolve(v);
+  else throw new Error(`unknown remote: ${v}`);
 }
+const safeUrl = remoteUrl.replace(/^([a-z+]+:\/\/)[^/@]*@/, '$1');
+
+// Refuse to publish uncommitted work unless asked; record what was built.
+const dirty = out('git', ['status', '--porcelain']) !== '';
+if (dirty && !values['allow-dirty']) {
+  throw new Error('working tree has uncommitted changes (commit them, or pass --allow-dirty)');
+}
+const version = `${out('git', ['rev-parse', '--short', 'HEAD'])}${dirty ? '-dirty' : ''}`;
 
 const t0 = Date.now();
 if (!values['skip-check']) {
@@ -69,10 +90,13 @@ rmSync(siteDir, { recursive: true, force: true });
 cpSync(appDir, siteDir, { recursive: true });
 cpSync(dataDir, join(siteDir, 'data'), { recursive: true });
 writeFileSync(join(siteDir, '.nojekyll'), '');
+writeFileSync(join(siteDir, 'version.txt'), `${version}\n`);
 cpSync(join(siteDir, 'index.html'), join(siteDir, '404.html'));
 
 const m = /github\.com[:/]([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(remoteUrl);
-const pagesUrl = m ? `https://${m[1]}.github.io/${m[2]}/` : undefined;
+const cnamePath = join(siteDir, 'CNAME');
+const cname = existsSync(cnamePath) ? readFileSync(cnamePath, 'utf8').trim() : '';
+const pagesUrl = cname ? `https://${cname}/` : m ? `https://${m[1]}.github.io/${m[2]}/` : undefined;
 
 if (values['dry-run']) {
   log(`dry run: site is ready in ${siteDir}, nothing pushed`);
@@ -103,11 +127,11 @@ if (values['dry-run']) {
       'commit',
       '-q',
       '-m',
-      `Deploy ${stamp}`,
+      `Deploy ${version} ${stamp}`,
     );
     const sha = git('rev-parse', 'HEAD');
-    log(`pushing ${sha.slice(0, 7)} to ${remoteUrl} (${BRANCH}, force)`);
-    run('git', ['push', '--force', remoteUrl, `HEAD:refs/heads/${BRANCH}`], { cwd: work });
+    log(`pushing ${sha.slice(0, 7)} to ${safeUrl} (${BRANCH}, force)`);
+    run('git', ['push', '--force', '--', remoteUrl, `HEAD:refs/heads/${BRANCH}`], { cwd: work });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -115,4 +139,4 @@ if (values['dry-run']) {
 
 log(`done in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 if (pagesUrl) log(`Pages URL: ${pagesUrl}`);
-else log(`remote ${remoteUrl} is not a GitHub URL; no Pages URL`);
+else log(`remote ${safeUrl} is not a GitHub URL; no Pages URL`);
