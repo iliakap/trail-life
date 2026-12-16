@@ -86,6 +86,15 @@ describe('DataEngine.load', () => {
     expect(engine.state.index.tt.date).toBe(20261218);
   });
 
+  it('loading the day already loaded fetches nothing', async () => {
+    const { net, engine } = await setup();
+    await engine.load('2026-12-15', noProgress);
+    net.requested.length = 0;
+    const summary = await engine.load('2026-12-15', noProgress);
+    expect(net.requested).toEqual([]);
+    expect(summary).toMatchObject({ date: '2026-12-15', downloadedBytes: 0, reusedStatic: true });
+  });
+
   it('rejects a date outside the manifest', async () => {
     const { engine } = await setup();
     await expect(engine.load('2026-12-16', noProgress)).rejects.toMatchObject({ kind: 'unknown' });

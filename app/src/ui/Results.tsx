@@ -1,5 +1,5 @@
 import { t } from '../i18n.ts';
-import type { SearchHit, SearchResult } from '../protocol.ts';
+import type { SearchHit, SearchLeg, SearchResult } from '../protocol.ts';
 import { clock, duration, km } from './format.ts';
 
 /** The English name to show and whether it was generated (must be marked, DESIGN §6.3). */
@@ -9,9 +9,16 @@ function displayName(h: SearchHit): { name: string; generated: boolean } {
     : { name: h.name, generated: h.nameGenerated };
 }
 
+/** Line labels in travel order: the number, or "Train" for rail (their names are long Hebrew). */
+function lines(legs: SearchLeg[]): string {
+  const names = legs.flatMap((l) =>
+    l.kind !== 'ride' ? [] : [l.routeType === 2 ? t('results.train') : l.line],
+  );
+  return names.length > 0 ? names.join(' → ') : t('results.walkOnly');
+}
+
 function Hit({ hit: h, rank }: { hit: SearchHit; rank: number }) {
   const { name, generated } = displayName(h);
-  const lines = (l: string[]) => (l.length > 0 ? l.join(' → ') : t('results.walkOnly'));
   return (
     <li className="hit">
       <div className="hit-name">
@@ -29,7 +36,7 @@ function Hit({ hit: h, rank }: { hit: SearchHit; rank: number }) {
         {t('results.margin', { d: duration(h.margin) })}
       </div>
       <div className="hit-lines">
-        {t('results.lines', { out: lines(h.linesOut), back: lines(h.linesBack) })}
+        <bdi>{t('results.lines', { out: lines(h.legsOut), back: lines(h.legsBack) })}</bdi>
       </div>
       {h.lastBusWarning && (
         <div className="hit-warn">

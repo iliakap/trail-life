@@ -149,7 +149,10 @@ export function App() {
           <SearchForm
             manifest={manifest}
             date={date}
-            onDate={setDate}
+            onDate={(d) => {
+              // Only the manifest's days (the select offers nothing else).
+              if (manifest.days.some((x) => x.date === d)) setDate(d);
+            }}
             values={form}
             onValues={setForm}
             origin={origin}

@@ -93,6 +93,7 @@ export class DataEngine {
   #prepared: PreparedTrails | undefined;
   #index: TimetableIndex | undefined;
   #date: string | undefined;
+  #summary: LoadSummary | undefined;
 
   constructor(opts: EngineOptions) {
     this.#opts = opts;
@@ -169,6 +170,14 @@ export class DataEngine {
     const { manifest } = this.#opts;
     const dayEntry = manifest.days.find((d) => d.date === date);
     if (!dayEntry) throw new LoadError('unknown', `${date} is not one of the manifest's days`);
+    // Already loaded (e.g. switching away and back before the switch away ran): nothing to do.
+    if (this.#date === date && this.#summary)
+      return {
+        ...this.#summary,
+        reusedStatic: true,
+        downloadedBytes: 0,
+        timings: { meta: 0, trails: 0, day: 0, check: 0, index: 0, total: 0 },
+      };
     const t0 = now();
     const counter = { bytes: 0 };
     const timings = { meta: 0, trails: 0, day: 0, check: 0, index: 0, total: 0 };
@@ -225,7 +234,7 @@ export class DataEngine {
     this.#index = index;
     this.#date = date;
     timings.total = now() - t0;
-    return {
+    this.#summary = {
       date,
       stopCount: tt.stopCount,
       routeCount: tt.routeCount,
@@ -239,6 +248,7 @@ export class DataEngine {
       downloadedBytes: counter.bytes,
       timings,
     };
+    return this.#summary;
   }
 
   /** Run a search on the loaded day (shared searchHikes: RAPTOR both ways, every section). */

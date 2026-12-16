@@ -30,6 +30,9 @@ async function handle(req: WorkerRequest): Promise<void> {
     });
     return;
   }
+  // Let messages that arrived while the previous request kept the worker busy be received
+  // first (the queue runs on microtasks, which come before them), so `newest*` is current.
+  await new Promise((resolve) => setTimeout(resolve, 0));
   if (superseded(req)) {
     post({
       type: 'error',

@@ -11,6 +11,7 @@ import {
   forward,
   ORIGIN_RADIUS_M,
   searchHikes,
+  searchRuns,
   stopsNear,
   timeSections,
   UNREACHED_BACKWARD,
@@ -142,27 +143,10 @@ if (process.argv.includes('--oracle')) {
   oracle('full forward, one backward', steps(d0, 14 * 60, 10), [end]);
   oracle('one forward, full backward', [d0], steps(end, 14 * 60, -10));
   oracle('full both ways (oracle)', steps(d0, 14 * 60, 10), steps(end, 14 * 60, -10));
-  oracle('forward +0/30/60/90, backward end', steps(d0, d0 + 90, 30), [end]);
+  const runs = searchRuns(params, end, 'extraRuns');
   oracle(
-    'forward +0/60/120, backward end/-2h/-4h',
-    steps(d0, d0 + 120, 60),
-    steps(end, end - 240, -120),
+    `as searched (deadlines ${runs.deadlines.map(formatTime).join(', ')})`,
+    runs.departures,
+    runs.deadlines,
   );
-  oracle(
-    'forward +0/30/60/90/120, backward 6 hourly',
-    steps(d0, d0 + 120, 30),
-    steps(end, end - 300, -60),
-  );
-  oracle('one fwd, back end,24,22,20,18', [d0], [end, 1440, 1320, 1200, 1080]);
-  oracle('one fwd, back end,25,23,21,19,17', [d0], [end, 1500, 1380, 1260, 1140, 1020]);
-  oracle(
-    'one fwd, back end,24,23,22,21,20,19,18',
-    [d0],
-    [end, 1440, 1380, 1320, 1260, 1200, 1140, 1080],
-  );
-  oracle('one fwd, back end,23,21,19', [d0], [end, 1380, 1260, 1140]);
-  oracle('one fwd, back end,22,19', [d0], [end, 1320, 1140]);
-  oracle('one fwd, back end, 2-hourly to 14', [d0], [end, ...steps(1440, 840, -120)]);
-  oracle('one fwd, back end, hourly to 14', [d0], [end, ...steps(1440, 840, -60)]);
-  oracle('fwd +0/60, back end,23,21,19', [d0, d0 + 60], [end, 1380, 1260, 1140]);
 }

@@ -64,6 +64,7 @@ const en = {
   'results.margin': '{d} to spare',
   'results.lines': 'Lines: {out} · back {back}',
   'results.walkOnly': 'walk',
+  'results.train': 'Train',
   'results.lastBus': 'Last ride home at {time}: little time to spare.',
   'results.lastBusShabbat': 'Before Shabbat: the last ride home is at {time}.',
   'time.nextDay': '{time} (next day)',

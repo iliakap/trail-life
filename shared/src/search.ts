@@ -872,7 +872,9 @@ function buildHit(x: HitInput): SearchHit {
     return info;
   };
   const place = (s: number): SearchPlace => ({ kind: 'stop', ...stopInfo(s) });
-  const originWalkM = (s: number) => (x.near.find((n) => n.stop === s)?.meters ?? 0) * WALK_DETOUR;
+  // Whole meters: the last digits of Math.cos (in fastMeters) differ between JS engines.
+  const originWalkM = (s: number) =>
+    Math.round((x.near.find((n) => n.stop === s)?.meters ?? 0) * WALK_DETOUR);
   const convert = (legs: readonly Leg[]): SearchLeg[] =>
     legs.map((leg): SearchLeg => {
       if (leg.kind === 'walk')
