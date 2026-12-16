@@ -1258,12 +1258,14 @@ type RelaxInput = {
 export const RELAX_TRANSPORT_MINUTES = 60;
 export const RELAX_HIKE_MINUTES = 60;
 export const RELAX_DEPARTURE_MINUTES = 120;
+/** The later home-by relax() tries first: midnight. */
+export const RELAX_HOME_BY = 24 * 60;
 
 /**
  * When nothing fits: how many trails would, relaxing one input at a time (the empty state's
  * suggestions). Reuses the search's RAPTOR runs where it can: a longer transport limit only
- * re-chooses the journeys, a wider hiking range only re-scans; a later home-by (the end of the
- * day) adds one backward run, an earlier departure one forward run.
+ * re-chooses the journeys, a wider hiking range only re-scans; a later home-by (midnight, or
+ * the end of the day if home-by is already midnight or later) adds one backward run, an earlier departure one forward run.
  */
 function relax(x: RelaxInput): Relaxation[] {
   const { ctx, params, near, originWalk, mode, raptorOptions } = x;
@@ -1325,7 +1327,9 @@ function relax(x: RelaxInput): Relaxation[] {
     trails: trailsFitting(x.fwd, x.bwd, hikeMinutes.min, hikeMinutes.max),
   });
 
-  const end = dayEnd(ix.tt);
+  // Midnight (the form's latest home-by), or the end of the day when that's already passed.
+  const dayLast = dayEnd(ix.tt);
+  const end = x.homeBy < RELAX_HOME_BY ? Math.min(RELAX_HOME_BY, dayLast) : dayLast;
   if (x.homeBy < end) {
     const r = backward(
       ix,

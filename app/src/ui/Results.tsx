@@ -166,7 +166,10 @@ function relaxationText(r: Relaxation): string {
         max: duration(r.hikeMinutes.max),
       });
     case 'homeBy':
-      return t('results.relaxHomeBy', { n, time: clock(r.homeBy) });
+      return t('results.relaxHomeBy', {
+        n,
+        time: r.homeBy === 24 * 60 ? t('form.midnight').toLowerCase() : clock(r.homeBy),
+      });
     case 'departure':
       return t('results.relaxDeparture', { n, time: clock(r.earliestDeparture) });
   }
@@ -204,7 +207,7 @@ export function Results({ result }: { result: SearchResult }) {
   return (
     <section className="box results" aria-live="polite">
       <h2>{t('results.title', { n: result.hits.length })}</h2>
-      <p className="hint">
+      <p className="hint" hidden={result.hits.length === 0}>
         {t('results.meta', {
           ms: Math.round(result.elapsedMs),
           trails: result.feasibleTrails,

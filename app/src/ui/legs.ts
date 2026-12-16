@@ -4,22 +4,31 @@ import { t } from '../i18n.ts';
 import type { SearchHit, SearchLeg, SearchRideLeg, SearchStop } from '../protocol.ts';
 import { clock, duration, km } from './format.ts';
 
+/**
+ * Bidi-isolate a name (U+2068 FIRST STRONG ISOLATE … U+2069 POP DIRECTIONAL ISOLATE), so a
+ * Hebrew stop, line or operator name inside an English sentence keeps its own order and
+ * doesn't reorder the words around it.
+ */
+export function isolate(text: string): string {
+  return `\u2068${text}\u2069`;
+}
+
 /** "Stop name [12345]" (English name when known; no brackets without a code). */
 export function stopLabel(s: SearchStop): string {
-  const name = s.nameEn ?? s.name;
+  const name = isolate(s.nameEn ?? s.name);
   return s.code === '' ? name : t('legs.stopCode', { name, code: s.code });
 }
 
 /** "Line 405", or "Train" (train lines are long Hebrew names). */
 export function lineLabel(l: SearchRideLeg): string {
-  return l.routeType === 2 ? t('results.train') : t('legs.line', { line: l.line });
+  return l.routeType === 2 ? t('results.train') : t('legs.line', { line: isolate(l.line) });
 }
 
 function legText(l: SearchLeg): string {
   if (l.kind === 'ride')
     return t(l.agency === '' ? 'legs.rideNoAgency' : 'legs.ride', {
       line: lineLabel(l),
-      agency: l.agency,
+      agency: isolate(l.agency),
       from: stopLabel(l.from),
       dep: clock(l.departure),
       to: stopLabel(l.to),
