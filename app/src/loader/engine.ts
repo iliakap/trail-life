@@ -1,0 +1,259 @@
+// The data pipeline, with no worker or DOM specifics so it also runs in Node tests:
+// fetch -> (check sha256) -> gunzip -> decode -> checkDataset -> build the TimetableIndex.
+// worker/data.worker.ts wraps one DataEngine; the index it builds never leaves the worker.
+import {
+  buildIndex,
+  checkDataset,
+  decodeManifest,
+  decodeMeta,
+  decodeTimetable,
+  decodeTrails,
+  FormatError,
+  gunzip,
+  patternCount,
+  sha256Hex,
+  tripCount,
+  type DataFile,
+  type Manifest,
+  type Meta,
+  type Timetable,
+  type TimetableIndex,
+  type Trails,
+} from '@trail-transit/shared';
+import type {
+  ErrorKind,
+  LoadProgress,
+  LoadStage,
+  LoadSummary,
+  SearchParams,
+  SearchResult,
+  WorkerErrorInfo,
+} from '../protocol.ts';
+
+/** An error with a kind the UI can explain. */
+export class LoadError extends Error {
+  readonly kind: ErrorKind;
+  constructor(kind: ErrorKind, message: string) {
+    super(message);
+    this.name = 'LoadError';
+    this.kind = kind;
+  }
+}
+
+export function toErrorInfo(e: unknown): WorkerErrorInfo {
+  if (e instanceof LoadError) return { kind: e.kind, message: e.message };
+  if (e instanceof FormatError) return { kind: 'format', message: e.message };
+  return { kind: 'unknown', message: e instanceof Error ? e.message : String(e) };
+}
+
+export type EngineOptions = {
+  /** URL of manifest.json; data file paths are relative to it. */
+  manifestUrl: string;
+  manifest: Manifest;
+  /** Check each file's SHA-256 against the manifest (a few ms per MB). */
+  verifyHashes: boolean;
+  /** Defaults to the global fetch. Tests pass a fake. */
+  fetch?: typeof fetch;
+};
+
+export type ProgressFn = (p: LoadProgress) => void;
+
+/** Fetch and parse manifest.json (main thread). Checks the manifest version. */
+export async function fetchManifest(
+  manifestUrl: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<Manifest> {
+  let bytes: Uint8Array;
+  try {
+    const res = await fetchFn(manifestUrl, { cache: 'no-cache' });
+    if (!res.ok) throw new LoadError('network', `${manifestUrl}: HTTP ${String(res.status)}`);
+    bytes = new Uint8Array(await res.arrayBuffer());
+  } catch (e) {
+    if (e instanceof LoadError) throw e;
+    throw new LoadError('network', `${manifestUrl}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
+    return decodeManifest(bytes);
+  } catch (e) {
+    throw new LoadError('format', `manifest.json: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+const now = () => performance.now();
+
+export class DataEngine {
+  readonly #opts: EngineOptions;
+  readonly #fetch: typeof fetch;
+  #meta: Meta | undefined;
+  #trails: Trails | undefined;
+  #index: TimetableIndex | undefined;
+  #date: string | undefined;
+
+  constructor(opts: EngineOptions) {
+    this.#opts = opts;
+    // Not `fetch` itself: calling it as a method (this.#fetch(...)) would throw "Illegal invocation".
+    this.#fetch = opts.fetch ?? ((input, init) => fetch(input, init));
+  }
+
+  /** The loaded index. Step 5 uses this inside the worker. */
+  get state(): { meta: Meta; trails: Trails | undefined; index: TimetableIndex; date: string } {
+    if (!this.#meta || !this.#index || !this.#date) throw new LoadError('unknown', 'No day loaded');
+    return { meta: this.#meta, trails: this.#trails, index: this.#index, date: this.#date };
+  }
+
+  /** Download one file, check it and unpack it. Reports download progress. */
+  async #fetchFile(
+    stage: LoadStage,
+    file: DataFile,
+    onProgress: ProgressFn,
+    counter: { bytes: number },
+  ): Promise<Uint8Array> {
+    const url = new URL(file.path, this.#opts.manifestUrl).href;
+    const report = (loaded: number, done: boolean) => {
+      onProgress({ stage, loaded, total: file.bytes, done });
+    };
+    report(0, false);
+    let packed: Uint8Array;
+    try {
+      const res = await this.#fetch(url);
+      if (!res.ok) throw new LoadError('network', `${file.path}: HTTP ${String(res.status)}`);
+      packed = await readWithProgress(res, (n) => {
+        report(n, false);
+      });
+    } catch (e) {
+      if (e instanceof LoadError) throw e;
+      throw new LoadError('network', `${file.path}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    counter.bytes += packed.length;
+    if (this.#opts.verifyHashes) {
+      const actual = await sha256Hex(packed);
+      if (actual !== file.sha256)
+        throw new LoadError(
+          'hash',
+          `${file.path} has sha256 ${actual.slice(0, 12)}…, manifest says ${file.sha256.slice(0, 12)}…`,
+        );
+    }
+    let raw: Uint8Array;
+    try {
+      raw = await gunzip(packed);
+    } catch (e) {
+      throw new LoadError(
+        'format',
+        `${file.path}: not valid gzip (${e instanceof Error ? e.message : String(e)})`,
+      );
+    }
+    report(packed.length, true);
+    return raw;
+  }
+
+  #decode<T>(path: string, fn: () => T): T {
+    try {
+      return fn();
+    } catch (e) {
+      throw new LoadError('format', `${path}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  #check(meta: Meta, trails: Trails | undefined, day: Timetable | undefined): void {
+    const problems = checkDataset(this.#opts.manifest, meta, trails, day);
+    if (problems.length > 0) throw new LoadError('consistency', problems.join('; '));
+  }
+
+  /** Load meta and trails if needed, then the day. Throws LoadError (or FormatError). */
+  async load(date: string, onProgress: ProgressFn): Promise<LoadSummary> {
+    const { manifest } = this.#opts;
+    const dayEntry = manifest.days.find((d) => d.date === date);
+    if (!dayEntry) throw new LoadError('unknown', `${date} is not one of the manifest's days`);
+    const t0 = now();
+    const counter = { bytes: 0 };
+    const timings = { meta: 0, trails: 0, day: 0, check: 0, index: 0, total: 0 };
+    const reusedStatic = this.#meta !== undefined;
+
+    if (!this.#meta) {
+      let t = now();
+      const metaBytes = await this.#fetchFile('meta', manifest.meta, onProgress, counter);
+      const parsedMeta = this.#decode(manifest.meta.path, () => decodeMeta(metaBytes));
+      timings.meta = now() - t;
+      let parsedTrails: Trails | undefined;
+      if (manifest.trails) {
+        t = now();
+        const trailsFile = manifest.trails;
+        const trailsBytes = await this.#fetchFile('trails', trailsFile, onProgress, counter);
+        parsedTrails = this.#decode(trailsFile.path, () => decodeTrails(trailsBytes));
+        timings.trails = now() - t;
+      }
+      t = now();
+      this.#check(parsedMeta, parsedTrails, undefined);
+      timings.check += now() - t;
+      this.#meta = parsedMeta;
+      this.#trails = parsedTrails;
+    }
+    const meta = this.#meta;
+    const trails = this.#trails;
+
+    let t = now();
+    const dayBytes = await this.#fetchFile('day', dayEntry.file, onProgress, counter);
+    const tt = this.#decode(dayEntry.file.path, () => decodeTimetable(dayBytes));
+    timings.day = now() - t;
+
+    t = now();
+    onProgress({ stage: 'check', loaded: 0, total: null, done: false });
+    this.#check(meta, trails, tt);
+    timings.check += now() - t;
+    onProgress({ stage: 'check', loaded: 0, total: null, done: true });
+
+    t = now();
+    onProgress({ stage: 'index', loaded: 0, total: null, done: false });
+    const index = buildIndex(tt);
+    timings.index = now() - t;
+    onProgress({ stage: 'index', loaded: 0, total: null, done: true });
+
+    this.#index = index;
+    this.#date = date;
+    timings.total = now() - t0;
+    return {
+      date,
+      stopCount: tt.stopCount,
+      routeCount: tt.routeCount,
+      patternCount: patternCount(tt),
+      tripCount: tripCount(tt),
+      pieceCount: trails?.pieces.length ?? 0,
+      accessPointCount: trails?.accessPoints.length ?? 0,
+      sectionCount: trails?.sections.length ?? 0,
+      hasTrails: trails !== undefined,
+      reusedStatic,
+      downloadedBytes: counter.bytes,
+      timings,
+    };
+  }
+
+  /** Step 5 implements this (RAPTOR forward + backward, then checking every section). */
+  search(params: SearchParams): SearchResult {
+    const t0 = now();
+    if (this.#date !== params.date)
+      throw new LoadError('unknown', `Day ${params.date} is not loaded`);
+    return { hits: [], elapsedMs: now() - t0 };
+  }
+}
+
+/** Read a response body into one array, reporting the running byte count. */
+async function readWithProgress(res: Response, onBytes: (n: number) => void): Promise<Uint8Array> {
+  if (!res.body) return new Uint8Array(await res.arrayBuffer());
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.length;
+    onBytes(total);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
