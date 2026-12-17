@@ -17,8 +17,12 @@ import {
   tightenBack,
   tightenOut,
   scanSections,
+  hitStretch,
+  inArea,
+  type Area,
   type SearchContext,
   type SearchParams,
+  type SearchResult,
 } from './search.ts';
 import { itineraryProblems, sampleDataset, sectionPairReference, tinyNetwork } from './testing.ts';
 import { buildIndex, stopsNear } from './timetable-index.ts';
@@ -786,3 +790,139 @@ function scanInputs(ctx: SearchContext) {
     chooseJourneys(ctx.index, back, ctx.trails.accessStops, walk, 600, 'tightened'),
   ] as const;
 }
+
+describe('area', () => {
+  /** A tiny box round a point. */
+  const box = (lat: number, lon: number, d = 1e-9): Area => ({
+    south: lat - d,
+    west: lon - d,
+    north: lat + d,
+    east: lon + d,
+  });
+  /** The coordinates of a section's start access point, read straight from the trails. */
+  const startOf = (ctx: SearchContext, section: number) => {
+    const t = ctx.trails.trails;
+    const ap = t.accessPoints[t.sections[section]?.from ?? -1];
+    const pts = t.pieces[ap?.piece ?? -1]?.points;
+    return { lat: pts?.lat[ap?.point ?? -1], lon: pts?.lon[ap?.point ?? -1] };
+  };
+  const strip = (r: SearchResult) => ({ ...r, elapsedMs: 0, timings: null });
+  /** Every piece one relation: one result, with other stretches (other pieces) as options. */
+  async function oneTrailContext(): Promise<SearchContext> {
+    const ctx = await sampleContext();
+    const trails = ctx.trails.trails;
+    const merged = { ...trails, pieces: trails.pieces.map((p) => ({ ...p, relationId: 42 })) };
+    return { ...ctx, trails: prepareTrails(merged, ctx.meta.stops) };
+  }
+
+  it('gives each hit the coordinates of its section start (startLat/startLon)', async () => {
+    const ctx = await oneTrailContext();
+    const r = searchHikes(ctx, sampleParams);
+    expect(r.hits.length).toBeGreaterThan(0);
+    for (const h of r.hits)
+      for (const x of [h, ...h.otherOptions]) {
+        const s = startOf(ctx, x.section);
+        expect(Number.isFinite(x.startLat) && Number.isFinite(x.startLon)).toBe(true);
+        expect([x.startLat, x.startLon]).toEqual([s.lat, s.lon]);
+      }
+  });
+
+  it('keeps only sections starting in the area (edges included)', async () => {
+    const ctx = await sampleContext();
+    const all = searchHikes(ctx, sampleParams);
+    const first = all.hits[0];
+    if (!first) throw new Error('no hits');
+    // A point-sized box on the first hit's start: inclusive edges keep it.
+    const exact: Area = {
+      south: first.startLat,
+      north: first.startLat,
+      west: first.startLon,
+      east: first.startLon,
+    };
+    const r = searchHikes(ctx, { ...sampleParams, area: exact });
+    expect(r.hits.map((h) => h.section)).toContain(first.section);
+    for (const h of r.hits)
+      for (const x of [h, ...h.otherOptions])
+        expect(inArea(exact, x.startLat, x.startLon)).toBe(true);
+    expect(r.hits.length).toBeLessThan(all.hits.length);
+    expect(r.feasibleSections).toBeLessThan(all.feasibleSections);
+    expect(r.feasibleTrails).toBe(r.hits.length);
+    // An area over everything changes nothing.
+    const world: Area = { south: -90, west: -180, north: 90, east: 180 };
+    expect(strip(searchHikes(ctx, { ...sampleParams, area: world }))).toEqual(strip(all));
+  });
+
+  it("picks a trail's best section starting in the area, and its options there only", async () => {
+    const ctx = await oneTrailContext();
+    const all = searchHikes(ctx, sampleParams);
+    expect(all.hits).toHaveLength(1);
+    const best = all.hits[0];
+    const option = best?.otherOptions.find(
+      (o) => o.startLat !== best.startLat || o.startLon !== best.startLon,
+    );
+    if (!best || !option) throw new Error('no option starting elsewhere');
+    const area = box(option.startLat, option.startLon);
+    const r = searchHikes(ctx, { ...sampleParams, area });
+    expect(r.hits).toHaveLength(1);
+    const hit = r.hits[0];
+    expect(hit?.relationId).toBe(42);
+    expect(hit?.section).not.toBe(best.section);
+    expect(inArea(area, hit?.startLat ?? NaN, hit?.startLon ?? NaN)).toBe(true);
+    for (const o of hit?.otherOptions ?? [])
+      expect(inArea(area, o.startLat, o.startLon)).toBe(true);
+    // The whole country's best starts elsewhere.
+    expect(inArea(area, best.startLat, best.startLon)).toBe(false);
+  });
+
+  it('still finds the focus stretch outside the area', async () => {
+    const ctx = await sampleContext();
+    const first = searchHikes(ctx, sampleParams).hits[0];
+    if (!first) throw new Error('no hits');
+    const focus = hitStretch(first);
+    const nowhere: Area = { south: 0, west: 0, north: 1, east: 1 };
+    const inside = searchHikes(ctx, { ...sampleParams, focus });
+    const outside = searchHikes(ctx, { ...sampleParams, focus, area: nowhere });
+    expect(outside.hits).toEqual([]);
+    expect(outside.focusHit?.section).toBe(first.section);
+    expect(outside.focusHit).toEqual(inside.focusHit);
+  });
+
+  it('counts the relaxations in the area', async () => {
+    const ctx = await sampleContext();
+    const params = { ...sampleParams, hikeMinutes: { min: 150, max: 200 } };
+    const everywhere = searchHikes(ctx, params);
+    const wider = (r: SearchResult) => r.relaxations?.find((x) => x.kind === 'hikeRange')?.trails;
+    expect(wider(everywhere)).toBeGreaterThan(0);
+    // Nothing starts in the sea: every suggestion finds 0 there.
+    const sea: Area = { south: 31.5, west: 33.5, north: 32, east: 34 };
+    const r = searchHikes(ctx, { ...params, area: sea });
+    expect(r.hits).toEqual([]);
+    expect(r.relaxations?.map((x) => x.kind)).toEqual(everywhere.relaxations?.map((x) => x.kind));
+    for (const x of r.relaxations ?? []) expect(x.trails).toBe(0);
+    // Round one trail's start: the wider range finds it there.
+    const one = searchHikes(ctx, { ...params, hikeMinutes: { min: 90, max: 260 } }).hits[0];
+    if (!one) throw new Error('no hits');
+    const near = searchHikes(ctx, { ...params, area: box(one.startLat, one.startLon) });
+    expect(near.hits).toEqual([]);
+    expect(wider(near)).toBeGreaterThan(0);
+    expect(wider(near)).toBeLessThanOrEqual(wider(everywhere) ?? 0);
+  });
+
+  it('reuses the RAPTOR runs when only area or limit change, with the same results', async () => {
+    const ctx = await sampleContext();
+    const first = searchHikes(ctx, sampleParams);
+    expect(first.timings.reused).toBe(false);
+    const area: Area = { south: 31, west: 34, north: 32, east: 35.5 };
+    const again = searchHikes(ctx, { ...sampleParams, area, limit: 3 });
+    expect(again.timings.reused).toBe(true);
+    expect(again.timings.raptor).toBe(0);
+    const fresh = searchHikes(ctx, { ...sampleParams, area, limit: 3 }, { reuse: false });
+    expect(fresh.timings.reused).toBe(false);
+    expect(strip(again)).toEqual(strip(fresh));
+    // Any other input runs RAPTOR again.
+    const later = { ...sampleParams, area, earliestDeparture: 9 * 60 };
+    expect(searchHikes(ctx, later).timings.reused).toBe(false);
+    const tighter = { ...sampleParams, area, maxTransportMinutes: 170 };
+    expect(searchHikes(ctx, tighter).timings.reused).toBe(false);
+  });
+});

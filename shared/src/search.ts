@@ -30,10 +30,14 @@
 //    and the best by score (sectionScore(), TECH_DESIGN §6.4), then the larger margin.
 //    (Choosing each end alone, as sectionTiming() does, can pick a stop whose walk pushes the
 //    hike out of range where another fits: Azrieli, Thursday, home by 23:00, 50 pieces vs 64.)
+//    With an area (SearchParams.area, the results map), only the sections whose start access
+//    point is in it go on (the focus lookup still sees them all).
 //    Then one result per trail (OSM relation; a relation can be split into several pieces),
 //    its best section by score; the top `limit`, ranked. Each result also carries up to
 //    MAX_OTHER_OPTIONS other sections of the same trail, on other stretches (otherOptions).
 // 6. Rebuild and tighten the journeys of those results only, and resolve names from meta.
+// Steps 1–4 don't depend on the area, limit or focus: the last search's are kept per day and
+// reused when only those change (panning the map: a few ms instead of ~200 ms).
 //
 // Score (TECH_DESIGN §6.4, first version):
 //   nature × min(1, hike / desired) × hike / (hike + travel out + travel back),
@@ -127,7 +131,26 @@ export type SearchParams = {
    * trail's otherOptions. See FOCUS_MIN_OVERLAP.
    */
   focus?: Stretch;
+  /**
+   * Only hikes that start in this box (degrees, WGS84; edges inclusive): a section is eligible
+   * when its start access point (where the walker joins the trail, `startLat`/`startLon` of the
+   * hit) lies inside. Applied per section before each trail's best section and its otherOptions
+   * are chosen, so a long trail shows up in every area its sections start in, as its best
+   * section starting there. The feasible counts and `relaxations` are of the area too; `focus` /
+   * `focusHit` is not limited to it. Leave it out for the whole country. A search that differs
+   * from the one before only in `area` and `limit` (and `focus`) reuses its RAPTOR runs and
+   * section scan (see searchHikes).
+   */
+  area?: Area;
 };
+
+/** A lat/lon box, degrees (WGS84), edges inclusive. */
+export type Area = { south: number; west: number; north: number; east: number };
+
+/** The point is in the box (edges included). */
+export function inArea(area: Area, lat: number, lon: number): boolean {
+  return lat >= area.south && lat <= area.north && lon >= area.west && lon <= area.east;
+}
 
 /**
  * A hike's place on a trail, stable across data builds (unlike section indices): the OSM
@@ -249,6 +272,11 @@ export type SearchOptions = {
   transportLimit?: TransportLimitMode;
   maxRides?: number;
   transferMinutes?: number;
+  /**
+   * Reuse the last search's RAPTOR runs and section scan when only area, limit or focus
+   * differ (searchHikes). Default true; false always computes them and keeps nothing.
+   */
+  reuse?: boolean;
 };
 
 /** A stop as shown in results. */
@@ -338,6 +366,12 @@ export type SearchHit = {
   endAlongM: number;
   pieceLat: number;
   pieceLon: number;
+  /**
+   * Where the hike starts: the section's start access point on the trail (the map pin, and
+   * what SearchParams.area is tested against), degrees.
+   */
+  startLat: number;
+  startLon: number;
   /** Trail length and climb of the section, meters. */
   trailM: number;
   climbM: number;
@@ -418,6 +452,11 @@ export type Relaxation =
   | { kind: 'departure'; earliestDeparture: number; trails: number };
 
 export type SearchTimings = {
+  /**
+   * True when RAPTOR, the journey choice and the section scan were reused from the search
+   * before (same inputs but area / limit / focus); raptor, choose and part of sections are 0.
+   */
+  reused: boolean;
   raptor: number;
   choose: number;
   sections: number;
@@ -430,7 +469,10 @@ export type SearchResult = {
   hits: SearchHit[];
   /** Stops within ORIGIN_RADIUS_M of the origin (0: nothing can be found). */
   originStops: number;
-  /** Feasible sections before grouping, and the pieces and trails (relations) they're on. */
+  /**
+   * Feasible sections before grouping, and the pieces and trails (relations) they're on; with
+   * params.area, only the sections starting in it.
+   */
   feasibleSections: number;
   feasiblePieces: number;
   feasibleTrails: number;
@@ -472,6 +514,12 @@ export type PreparedTrails = {
   /** Trail (OSM relation) of each piece, numbered 0.. in order of first appearance. */
   pieceTrail: Uint32Array;
   trailCount: number;
+  /**
+   * Where each section starts (its `from` access point on the trail), degrees; NaN when the
+   * trails have no pieces (hand-made test trails).
+   */
+  secStartLat: Float64Array;
+  secStartLon: Float64Array;
   /** Where each section runs on its piece: from secLoM to secHiM along it (distM), meters. */
   secLoM: Float64Array;
   secHiM: Float64Array;
@@ -558,6 +606,8 @@ export function prepareTrails(
   const secPiece = new Uint32Array(N);
   const secLoM = new Float64Array(N);
   const secHiM = new Float64Array(N);
+  const secStartLat = new Float64Array(N).fill(NaN);
+  const secStartLon = new Float64Array(N).fill(NaN);
   const secNatureShare = new Float64Array(N);
   const secNature = new Float64Array(N);
   // The file has natureShare on every section or on none (encodeTrails).
@@ -575,7 +625,10 @@ export function prepareTrails(
     const lo = Math.min(a.point, b.point);
     const hi = Math.max(a.point, b.point);
     // (Hand-made test trails may leave out the pieces.)
-    const dist = trails.pieces[a.piece]?.points.distM;
+    const pts = trails.pieces[a.piece]?.points;
+    secStartLat[i] = pts?.lat[a.point] ?? NaN;
+    secStartLon[i] = pts?.lon[a.point] ?? NaN;
+    const dist = pts?.distM;
     secLoM[i] = dist?.[lo] ?? 0;
     secHiM[i] = dist?.[hi] ?? s.trailM;
     if (natureFromLandUse) {
@@ -620,6 +673,8 @@ export function prepareTrails(
     pieceIsLoop,
     pieceTrail,
     trailCount: trailOf.size,
+    secStartLat,
+    secStartLon,
     secLoM,
     secHiM,
     natureFromLandUse,
@@ -1153,14 +1208,59 @@ export function dayEnd(tt: Timetable): number {
 
 const now = () => performance.now();
 
-export function searchHikes(
+/** The part of a search that doesn't depend on area, limit or focus (kept by searchHikes). */
+type SearchCore = {
+  homeBy: number;
+  near: { stop: number; meters: number; minutes: number }[];
+  originWalk: Int32Array;
+  mode: TransportLimitMode;
+  raptorOptions: { maxRides: number; transferMinutes: number };
+  outs: RaptorResult[];
+  backs: RaptorResult[];
+  fwd: StopChoice;
+  bwd: StopChoice;
+  /** Every section, whatever the area. */
+  scan: SectionScan;
+  /** relaxScans(): one scan per relaxed input (trails: 0 until counted), made when first needed. */
+  relaxScans?: { relaxation: Relaxation; scan: SectionScan }[];
+};
+
+/**
+ * The last search's core per loaded day (keyed by the index, so it goes with the day), and
+ * which trails and inputs it was for. Panning the results map reruns the search with only
+ * `area` changed: the RAPTOR runs and journey choice (most of a search) are saved.
+ */
+const lastCore = new WeakMap<
+  TimetableIndex,
+  { trails: PreparedTrails; key: string; core: SearchCore }
+>();
+
+/** Every input the core depends on: all of params and options but area, limit and focus. */
+function coreKey(params: SearchParams, options: SearchOptions): string {
+  return JSON.stringify([
+    params.date,
+    params.origin.lat,
+    params.origin.lon,
+    params.earliestDeparture,
+    params.maxTransportMinutes,
+    params.hikeMinutes.min,
+    params.hikeMinutes.max,
+    params.speedFactor ?? 1,
+    params.homeBy ?? null,
+    options.transportLimit ?? 'extraRuns',
+    options.maxRides ?? DEFAULT_MAX_RIDES,
+    options.transferMinutes ?? DEFAULT_TRANSFER_MINUTES,
+  ]);
+}
+
+/** Steps 1–4 up to the section scan (see the header). Null: no stop near the origin. */
+function searchCore(
   ctx: SearchContext,
   params: SearchParams,
-  options: SearchOptions = {},
-): SearchResult {
-  const t0 = now();
+  options: SearchOptions,
+  timings: SearchTimings,
+): SearchCore | null {
   const { index: ix, trails: prep } = ctx;
-  const { trails } = prep;
   const raptorOptions = {
     maxRides: options.maxRides ?? DEFAULT_MAX_RIDES,
     transferMinutes: options.transferMinutes ?? DEFAULT_TRANSFER_MINUTES,
@@ -1168,27 +1268,12 @@ export function searchHikes(
   const transfer = raptorOptions.transferMinutes;
   const homeBy = params.homeBy ?? dayEnd(ix.tt);
   const limit = params.maxTransportMinutes;
-  const timings: SearchTimings = { raptor: 0, choose: 0, sections: 0, results: 0, total: 0 };
-  const empty = (originStops: number): SearchResult => {
-    timings.total = now() - t0;
-    return {
-      date: params.date,
-      hits: [],
-      originStops,
-      feasibleSections: 0,
-      feasiblePieces: 0,
-      feasibleTrails: 0,
-      homeBy,
-      elapsedMs: timings.total,
-      timings,
-    };
-  };
 
   // 1. Origin stops.
   const near = stopsNear(ix, params.origin.lat, params.origin.lon, ORIGIN_RADIUS_M).sort(
     (a, b) => a.stop - b.stop,
   );
-  if (near.length === 0) return empty(0);
+  if (near.length === 0) return null;
   const originWalk = new Int32Array(ix.tt.stopCount);
   for (const n of near) originWalk[n.stop] = n.minutes;
 
@@ -1235,10 +1320,86 @@ export function searchHikes(
   }
   if (!fwd || !bwd) throw new Error('searchHikes: no RAPTOR runs');
 
-  // 4–5. Sections: hiking range, margin, then the best per trail (OSM relation).
+  // 4. Sections: hiking range and margin, everywhere (searchHikes applies the area).
   t = now();
   const range = params.hikeMinutes;
   const scan = scanSections(prep, fwd, bwd, range.min, range.max, params.speedFactor);
+  timings.sections += now() - t;
+  return { homeBy, near, originWalk, mode, raptorOptions, outs, backs, fwd, bwd, scan };
+}
+
+/**
+ * `scan` with the sections starting outside `area` left out (fromIdx −1, feasible recounted);
+ * `scan` itself without an area. Never changes `scan`.
+ */
+function scanInArea(prep: PreparedTrails, scan: SectionScan, area?: Area): SectionScan {
+  if (!area) return scan;
+  const fromIdx = scan.fromIdx.slice();
+  let feasible = 0;
+  for (let i = 0; i < fromIdx.length; i++) {
+    if (fromIdx[i]! < 0) continue;
+    if (inArea(area, prep.secStartLat[i]!, prep.secStartLon[i]!)) feasible++;
+    else fromIdx[i] = -1;
+  }
+  return { ...scan, fromIdx, feasible };
+}
+
+/**
+ * Steps 1–6 (see the header). With `options.reuse` (the default), a search whose inputs differ
+ * from the last one on the same day and trails only in `area`, `limit` or `focus` reuses its
+ * RAPTOR runs, journey choice and section scan (and the relaxations' scans), so only the area
+ * filter, grouping and the shown results are redone: what panning the results map needs.
+ */
+export function searchHikes(
+  ctx: SearchContext,
+  params: SearchParams,
+  options: SearchOptions = {},
+): SearchResult {
+  const t0 = now();
+  const { index: ix, trails: prep } = ctx;
+  const { trails } = prep;
+  const timings: SearchTimings = {
+    reused: false,
+    raptor: 0,
+    choose: 0,
+    sections: 0,
+    results: 0,
+    total: 0,
+  };
+  const reuse = options.reuse ?? true;
+  const key = coreKey(params, options);
+  const kept = reuse ? lastCore.get(ix) : undefined;
+  let core: SearchCore | null;
+  if (kept?.trails === prep && kept.key === key) {
+    core = kept.core;
+    timings.reused = true;
+  } else {
+    core = searchCore(ctx, params, options, timings);
+    if (reuse && core) lastCore.set(ix, { trails: prep, key, core });
+  }
+  if (!core) {
+    timings.total = now() - t0;
+    return {
+      date: params.date,
+      hits: [],
+      originStops: 0,
+      feasibleSections: 0,
+      feasiblePieces: 0,
+      feasibleTrails: 0,
+      homeBy: params.homeBy ?? dayEnd(ix.tt),
+      elapsedMs: timings.total,
+      timings,
+    };
+  }
+  const { homeBy, near, originWalk, mode, outs, backs, fwd, bwd } = core;
+  const all = core.scan;
+  const transfer = core.raptorOptions.transferMinutes;
+  const limit = params.maxTransportMinutes;
+  const range = params.hikeMinutes;
+
+  // 5. The sections starting in the area, then the best per trail (OSM relation).
+  let t = now();
+  const scan = scanInArea(prep, all, params.area);
   const { secPiece, pieceTrail } = prep;
   const G = prep.trailCount;
   const trailBest = new Int32Array(G).fill(-1);
@@ -1271,7 +1432,7 @@ export function searchHikes(
   const limitShown = params.limit ?? DEFAULT_RESULT_LIMIT;
   const shown = ranked.slice(0, limitShown + RESCORE_EXTRA_TRAILS);
   const others = otherOptions(prep, scan, shown, trailBest);
-  timings.sections = now() - t;
+  timings.sections += now() - t;
 
   // 6. Journeys and names for the results shown (and their other options).
   t = now();
@@ -1289,9 +1450,9 @@ export function searchHikes(
       limit,
       mode,
       section: i,
-      fi: scan.fromIdx[i]!,
-      ti: scan.toIdx[i]!,
-      hikeMinutes: scan.hike[i]!,
+      fi: all.fromIdx[i]!,
+      ti: all.toIdx[i]!,
+      hikeMinutes: all.hike[i]!,
       speedFactor: params.speedFactor ?? 1,
       desired: (range.min + range.max) / 2,
       isFriday,
@@ -1310,17 +1471,17 @@ export function searchHikes(
   const focus = params.focus;
   let focusSection = -1;
   if (focus) {
-    // Of the feasible sections covering the stretch: the same direction first, then the most
-    // overlap, then the best score.
+    // Of the feasible sections covering the stretch, anywhere (the area doesn't apply): the
+    // same direction first, then the most overlap, then the best score.
     const heading = Math.sign(focus.endAlongM - focus.startAlongM);
     let bestRank = -1;
-    for (let i = 0; i < scan.fromIdx.length; i++) {
-      if (scan.fromIdx[i]! < 0) continue;
+    for (let i = 0; i < all.fromIdx.length; i++) {
+      if (all.fromIdx[i]! < 0) continue;
       const st = sectionStretch(prep, i);
       const share = stretchOverlap(focus, st);
       if (share < FOCUS_MIN_OVERLAP) continue;
       const rank = share + (Math.sign(st.endAlongM - st.startAlongM) === heading ? 1 : 0);
-      if (rank > bestRank || (rank === bestRank && scan.score[i]! > scan.score[focusSection]!)) {
+      if (rank > bestRank || (rank === bestRank && all.score[i]! > all.score[focusSection]!)) {
         bestRank = rank;
         focusSection = i;
       }
@@ -1339,20 +1500,13 @@ export function searchHikes(
     timings,
   };
   if (focusSection >= 0) result.focusHit = hitFor(focusSection);
-  if (hits.length === 0)
-    result.relaxations = relax({
-      ctx,
-      params,
-      homeBy,
-      outs,
-      backs,
-      fwd,
-      bwd,
-      near,
-      originWalk,
-      mode,
-      raptorOptions,
-    });
+  if (hits.length === 0) {
+    core.relaxScans ??= relaxScans(ctx, params, core);
+    result.relaxations = core.relaxScans.map(({ relaxation, scan: s }) => ({
+      ...relaxation,
+      trails: trailsIn(prep, scanInArea(prep, s, params.area)),
+    }));
+  }
   timings.total = now() - t0;
   result.elapsedMs = timings.total;
   return result;
@@ -1405,35 +1559,41 @@ function otherOptions(
   });
 }
 
-type RelaxInput = {
-  ctx: SearchContext;
-  params: SearchParams;
-  homeBy: number;
-  outs: RaptorResult[];
-  backs: RaptorResult[];
-  fwd: StopChoice;
-  bwd: StopChoice;
-  near: readonly { stop: number; minutes: number }[];
-  originWalk: Int32Array;
-  mode: TransportLimitMode;
-  raptorOptions: { maxRides: number; transferMinutes: number };
-};
-
-/** How far relax() relaxes each input, minutes. */
+/** How far relaxScans() relaxes each input, minutes. */
 export const RELAX_TRANSPORT_MINUTES = 60;
 export const RELAX_HIKE_MINUTES = 60;
 export const RELAX_DEPARTURE_MINUTES = 120;
-/** The later home-by relax() tries first: midnight. */
+/** The later home-by relaxScans() tries first: midnight. */
 export const RELAX_HOME_BY = 24 * 60;
 
+/** How many trails (relations) have a feasible section in `scan`. */
+function trailsIn(prep: PreparedTrails, scan: SectionScan): number {
+  const seen = new Uint8Array(prep.trailCount);
+  let n = 0;
+  for (let i = 0; i < scan.fromIdx.length; i++) {
+    if (scan.fromIdx[i]! < 0) continue;
+    const g = prep.pieceTrail[prep.secPiece[i]!]!;
+    if (!seen[g]) {
+      seen[g] = 1;
+      n++;
+    }
+  }
+  return n;
+}
+
 /**
- * When nothing fits: how many trails would, relaxing one input at a time (the empty state's
- * suggestions). Reuses the search's RAPTOR runs where it can: a longer transport limit only
- * re-chooses the journeys, a wider hiking range only re-scans; a later home-by (midnight, or
- * the end of the day if home-by is already midnight or later) adds one backward run, an earlier departure one forward run.
+ * For the empty state's suggestions: the section scan with one input relaxed at a time (the
+ * caller counts the trails, in the area if there is one). Reuses the search's RAPTOR runs where
+ * it can: a longer transport limit only re-chooses the journeys, a wider hiking range only
+ * re-scans; a later home-by (midnight, or the end of the day if home-by is already midnight or
+ * later) adds one backward run, an earlier departure one forward run.
  */
-function relax(x: RelaxInput): Relaxation[] {
-  const { ctx, params, near, originWalk, mode, raptorOptions } = x;
+function relaxScans(
+  ctx: SearchContext,
+  params: SearchParams,
+  x: SearchCore,
+): { relaxation: Relaxation; scan: SectionScan }[] {
+  const { near, originWalk, mode, raptorOptions } = x;
   const { index: ix, trails: prep } = ctx;
   const stops = prep.accessStops;
   const transfer = raptorOptions.transferMinutes;
@@ -1455,31 +1615,18 @@ function relax(x: RelaxInput): Relaxation[] {
     home: c.home.slice(),
     run: c.run.slice(),
   });
-  const trailsFitting = (f: StopChoice, b: StopChoice, lo: number, hi: number): number => {
-    const scan = scanSections(prep, f, b, lo, hi, params.speedFactor);
-    const seen = new Uint8Array(prep.trailCount);
-    let n = 0;
-    for (let i = 0; i < scan.fromIdx.length; i++) {
-      if (scan.fromIdx[i]! < 0) continue;
-      const g = prep.pieceTrail[prep.secPiece[i]!]!;
-      if (!seen[g]) {
-        seen[g] = 1;
-        n++;
-      }
-    }
-    return n;
-  };
+  const scan = (f: StopChoice, b: StopChoice, lo: number, hi: number): SectionScan =>
+    scanSections(prep, f, b, lo, hi, params.speedFactor);
   const seeds = (time: (walk: number) => number): Seed[] =>
     near.map((n) => ({ stop: n.stop, time: time(n.minutes), walkMinutes: n.minutes }));
-  const out: Relaxation[] = [];
+  const out: { relaxation: Relaxation; scan: SectionScan }[] = [];
 
   const maxTransportMinutes = limit + RELAX_TRANSPORT_MINUTES;
   const f1 = chooseAll(x.outs, maxTransportMinutes, true);
   const b1 = chooseAll(x.backs, maxTransportMinutes, false);
   out.push({
-    kind: 'transport',
-    maxTransportMinutes,
-    trails: trailsFitting(f1, b1, range.min, range.max),
+    relaxation: { kind: 'transport', maxTransportMinutes, trails: 0 },
+    scan: scan(f1, b1, range.min, range.max),
   });
 
   const hikeMinutes = {
@@ -1487,9 +1634,8 @@ function relax(x: RelaxInput): Relaxation[] {
     max: range.max + RELAX_HIKE_MINUTES,
   };
   out.push({
-    kind: 'hikeRange',
-    hikeMinutes,
-    trails: trailsFitting(x.fwd, x.bwd, hikeMinutes.min, hikeMinutes.max),
+    relaxation: { kind: 'hikeRange', hikeMinutes, trails: 0 },
+    scan: scan(x.fwd, x.bwd, hikeMinutes.min, hikeMinutes.max),
   });
 
   // Midnight (the form's latest home-by), or the end of the day when that's already passed.
@@ -1505,9 +1651,8 @@ function relax(x: RelaxInput): Relaxation[] {
     const c = chooseJourneys(ix, r, stops, originWalk, limit, mode, transfer, b);
     mergeChoices(b, c, 0, stops, false);
     out.push({
-      kind: 'homeBy',
-      homeBy: end,
-      trails: trailsFitting(x.fwd, b, range.min, range.max),
+      relaxation: { kind: 'homeBy', homeBy: end, trails: 0 },
+      scan: scan(x.fwd, b, range.min, range.max),
     });
   }
 
@@ -1522,9 +1667,8 @@ function relax(x: RelaxInput): Relaxation[] {
     const c = chooseJourneys(ix, r, stops, originWalk, limit, mode, transfer, f);
     mergeChoices(f, c, 0, stops, true);
     out.push({
-      kind: 'departure',
-      earliestDeparture,
-      trails: trailsFitting(f, x.bwd, range.min, range.max),
+      relaxation: { kind: 'departure', earliestDeparture, trails: 0 },
+      scan: scan(f, x.bwd, range.min, range.max),
     });
   }
   return out;
@@ -1745,6 +1889,8 @@ function buildHit(x: HitInput): SearchHit {
     endAlongM: stretch.endAlongM,
     pieceLat: stretch.pieceLat,
     pieceLon: stretch.pieceLon,
+    startLat: prep.secStartLat[x.section]!,
+    startLon: prep.secStartLon[x.section]!,
     trailM: section.trailM,
     climbM: section.climbM,
     trailMinutes,

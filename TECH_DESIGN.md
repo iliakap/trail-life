@@ -159,6 +159,8 @@ The app downloads `manifest.json`, `meta`, `trails`, and only the timetable for 
 5. **Group, rank** (§6.4) and **flag** the results (margin under 60 minutes; Fridays).
 6. **Rebuild the journeys** only for the results that are shown. RAPTOR keeps a label for each number of rides, so the app can offer the option with fewer changes when it's only a few minutes slower.
 
+**Map area.** The results map's visible box is a filter (`SearchParams.area`): a section is kept only if its start access point is inside, before step 5 picks each trail's best section and its other options. So a long trail shows up wherever its sections start, as its best section there. The favourite lookup (`focus`) ignores the area; the empty state's suggestions count trails in it. Steps 1–4 don't depend on the area, so the search keeps them per loaded day and a rerun that changes only the area (or the result limit, or the focus) reuses them: on the country's data a full search takes about 200–300 ms in Node and an area rerun 1–6 ms (the first rerun with no results also works out the suggestions once, about 140 ms).
+
 Measured in Node on the spike data: forward **about 20 ms**, backward **about 20 ms**, checking all 27,400 sections **3 ms**.
 
 ### 6.2 RAPTOR details

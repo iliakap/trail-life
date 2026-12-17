@@ -40,12 +40,14 @@ const params: SearchParams = {
 };
 const modes: TransportLimitMode[] = ['best', 'anyRides', 'tightened', 'extraRuns'];
 for (const mode of modes) {
-  searchHikes(ctx, params, { transportLimit: mode }); // warm up
+  // reuse: false, else every repeat would reuse the first one's RAPTOR runs.
+  const opts = { transportLimit: mode, reuse: false };
+  searchHikes(ctx, params, opts); // warm up
   const runs: number[] = [];
-  let r = searchHikes(ctx, params, { transportLimit: mode });
+  let r = searchHikes(ctx, params, opts);
   for (let i = 0; i < 5; i++) {
     t = performance.now();
-    r = searchHikes(ctx, params, { transportLimit: mode });
+    r = searchHikes(ctx, params, opts);
     runs.push(performance.now() - t);
   }
   runs.sort((a, b) => a - b);
@@ -58,6 +60,28 @@ for (const mode of modes) {
       `sections ${tm.sections.toFixed(1)}, results ${tm.results.toFixed(1)})`,
   );
 }
+
+// Panning the results map: the same search with only the area changed reuses the RAPTOR runs.
+// (The first area with no results also makes the relaxations' scans: one forward, one backward
+// run and the scans, kept for the next empty area.)
+const areas = {
+  north: { south: 32.5, west: 34.8, north: 33.3, east: 35.7 },
+  jerusalem: { south: 31.6, west: 34.9, north: 31.9, east: 35.3 },
+  eilat: { south: 29, west: 34, north: 30, east: 35 },
+};
+t = performance.now();
+searchHikes(ctx, params);
+console.log(`\narea: full search ${(performance.now() - t).toFixed(0)} ms, then reruns:`);
+for (let rep = 0; rep < 2; rep++)
+  for (const [name, area] of [...Object.entries(areas), ['country', undefined] as const]) {
+    t = performance.now();
+    const r = searchHikes(ctx, area ? { ...params, area } : params);
+    console.log(
+      `  ${name.padEnd(10)} ${(performance.now() - t).toFixed(1).padStart(6)} ms, ` +
+        `${String(r.hits.length).padStart(2)} results, reused ${String(r.timings.reused)}` +
+        (r.relaxations ? `, relaxations ${r.relaxations.map((x) => x.trails).join('/')}` : ''),
+    );
+  }
 
 // An earlier "home by" should never find more.
 const sweep = [null, 24, 23, 22, 21, 20, 19, 18, 17, 16].map((h) => {
