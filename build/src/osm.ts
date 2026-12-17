@@ -365,7 +365,7 @@ export async function readHikingRelations(
 // generated trail names (DESIGN §6.3).
 
 const FEATURES_CACHE_NAME = 'israel-and-palestine-latest.features.json';
-const FEATURES_CACHE_VERSION = 2;
+const FEATURES_CACHE_VERSION = 4;
 
 /** `landuse` values that count as built-up land (DESIGN §6.4). */
 export const BUILT_UP_LANDUSE: ReadonlySet<string> = new Set([
@@ -405,11 +405,38 @@ export const NAMED_SETTLEMENTS: ReadonlySet<string> = new Set([
 export type FeatureNames = { name: string; he?: string; en?: string };
 
 /**
- * A built-up area: a closed way, or a multipolygon relation's member ways (outer and inner, not
- * joined into rings). Each ring is flat [lat0, lon0, lat1, lon1, …]. Together the rings of an
- * area close up, so the even-odd rule over all their segments tells inside from outside.
+ * Green land (DESIGN §6.4 as decided 2026-12-17, "green inside towns"): inside a settlement place
+ * polygon, a point on green land counts as nature. leisure=park is not green (city parks such as
+ * Yarkon Park stay urban); explicit built-up land use always wins.
  */
-export type BuiltUpArea = { rings: number[][] };
+export const GREEN_LANDUSE: ReadonlySet<string> = new Set([
+  'forest',
+  'meadow',
+  'grass',
+  'orchard',
+  'vineyard',
+  'farmland',
+]);
+export const GREEN_NATURAL: ReadonlySet<string> = new Set([
+  'wood',
+  'scrub',
+  'grassland',
+  'heath',
+  'wetland',
+  'bare_rock',
+]);
+export const GREEN_BOUNDARY: ReadonlySet<string> = new Set(['protected_area', 'national_park']);
+
+/** 'landuse': built-up land use; 'place': a settlement place polygon; 'green': green land. */
+export type AreaKind = 'landuse' | 'place' | 'green';
+
+/**
+ * An area: a closed way, or a multipolygon relation's member ways (outer and inner, not joined
+ * into rings). Each ring is flat [lat0, lon0, lat1, lon1, …]. Together the rings of an area
+ * close up, so the even-odd rule over all their segments tells inside from outside. `kind` (on
+ * built-up areas): built-up land use, or a settlement place polygon.
+ */
+export type BuiltUpArea = { rings: number[][]; kind?: 'landuse' | 'place' };
 
 /** A named stream or valley line, flat [lat0, lon0, …] (OSM often splits one into many ways). */
 export type NamedLine = { kind: 'stream' | 'valley'; names: FeatureNames; coords: number[] };
@@ -423,6 +450,8 @@ export type NamedPoint = {
 
 export type TrailFeatures = {
   builtUp: BuiltUpArea[];
+  /** Green land areas (GREEN_*) near settlement place polygons (only used inside them). */
+  green: BuiltUpArea[];
   lines: NamedLine[];
   points: NamedPoint[];
   stats: {
@@ -448,8 +477,40 @@ function featureNames(tags: Tags | undefined): FeatureNames | undefined {
   return { name, ...(he === undefined ? {} : { he }), ...(en === undefined ? {} : { en }) };
 }
 
-const isBuiltUpTags = (t: Tags | undefined) =>
-  BUILT_UP_LANDUSE.has(t?.landuse ?? '') || BUILT_UP_PLACE.has(t?.place ?? '');
+/**
+ * What kind of land an area's tags make it: explicit built-up land use first, then green land,
+ * then a settlement place polygon. Undefined: none of these.
+ */
+export function areaKind(t: Tags | undefined): AreaKind | undefined {
+  if (BUILT_UP_LANDUSE.has(t?.landuse ?? '')) return 'landuse';
+  if (
+    GREEN_LANDUSE.has(t?.landuse ?? '') ||
+    GREEN_NATURAL.has(t?.natural ?? '') ||
+    t?.leisure === 'nature_reserve' ||
+    GREEN_BOUNDARY.has(t?.boundary ?? '')
+  )
+    return 'green';
+  if (BUILT_UP_PLACE.has(t?.place ?? '')) return 'place';
+  return undefined;
+}
+
+/** Bounding box of flat [lat, lon, …] rings. */
+function ringsBox(rings: readonly number[][]) {
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  for (const r of rings)
+    for (let i = 0; i + 1 < r.length; i += 2) {
+      const la = r[i] ?? 0;
+      const lo = r[i + 1] ?? 0;
+      minLat = Math.min(minLat, la);
+      maxLat = Math.max(maxLat, la);
+      minLon = Math.min(minLon, lo);
+      maxLon = Math.max(maxLon, lo);
+    }
+  return { minLat, maxLat, minLon, maxLon };
+}
 
 function lineKind(t: Tags | undefined): NamedLine['kind'] | undefined {
   if (NAMED_WATERWAYS.has(t?.waterway ?? '')) return 'stream';
@@ -465,12 +526,21 @@ function pointKind(t: Tags | undefined): NamedPoint['kind'] | undefined {
 }
 
 const NAME_KEYS = ['name', 'name:he', 'name:en'];
-const FEATURE_KEYS = ['landuse', 'place', 'waterway', 'natural', ...NAME_KEYS];
+const FEATURE_KEYS = [
+  'landuse',
+  'place',
+  'waterway',
+  'natural',
+  'leisure',
+  'boundary',
+  ...NAME_KEYS,
+];
 const r5 = (v: number) => Math.round(v * 1e5) / 1e5;
 
 /**
  * Read built-up land (closed ways and multipolygon relations tagged
- * `landuse=residential|commercial|industrial|retail` or a settlement `place`) and the named
+ * `landuse=residential|commercial|industrial|retail` or a settlement `place`), green land near
+ * the place polygons (GREEN_*; multipolygon or boundary relations), and the named
  * features for generated names (streams and valleys as lines, also from waterway relations;
  * peaks, viewpoints and settlements as nodes) from an .osm.pbf, in three passes like
  * readHikingRelations. Cached as JSON next to the extract, keyed by its size and mtime.
@@ -484,9 +554,11 @@ export async function readTrailFeatures(
   const cachePath = join(pbfPath, '..', FEATURES_CACHE_NAME);
   const key = `${String(FEATURES_CACHE_VERSION)}:${String(st.size)}:${String(st.mtimeMs)}`;
   const summary = (f: TrailFeatures) =>
-    `${String(f.builtUp.length)} built-up areas, ${String(f.lines.length)} named lines, ` +
-    `${String(f.points.length)} named points; ${String(f.stats.skippedMultipolygons)} built-up ` +
-    `multipolygons left out (${String(f.stats.missing)} with missing members, ` +
+    `${String(f.builtUp.length)} built-up areas ` +
+    `(${String(f.builtUp.filter((a) => a.kind === 'place').length)} place polygons), ` +
+    `${String(f.green.length)} green areas near them, ${String(f.lines.length)} named lines, ` +
+    `${String(f.points.length)} named points; ${String(f.stats.skippedMultipolygons)} area ` +
+    `relations left out (${String(f.stats.missing)} with missing members, ` +
     `${String(f.stats.noOuter)} without outer members, ${String(f.stats.open)} not closing into rings)`;
   if (options.useCache !== false && existsSync(cachePath)) {
     let cached: { key: string; result: TrailFeatures } | undefined;
@@ -503,13 +575,13 @@ export async function readTrailFeatures(
 
   const t0 = performance.now();
   const secs = () => ((performance.now() - t0) / 1000).toFixed(1);
-  type Owner = { builtUp: boolean; line?: NamedLine['kind']; names?: FeatureNames };
+  type Owner = { area?: AreaKind; line?: NamedLine['kind']; names?: FeatureNames };
   const classify = (t: Tags | undefined, closed: boolean): Owner | undefined => {
-    const builtUp = closed && isBuiltUpTags(t);
+    const area = closed ? areaKind(t) : undefined;
     const kind = lineKind(t);
     const names = kind ? featureNames(t) : undefined;
-    if (!builtUp && !names) return undefined;
-    return { builtUp, ...(kind && names ? { line: kind, names } : {}) };
+    if (!area && !names) return undefined;
+    return { ...(area ? { area } : {}), ...(kind && names ? { line: kind, names } : {}) };
   };
 
   const rels: (Owner & { members: { ref: number; role: string }[] })[] = [];
@@ -518,8 +590,11 @@ export async function readTrailFeatures(
     if (item.type !== 'relation') return;
     const t = item.tags;
     // A waterway or valley relation (type=waterway, or a multilinestring) is fine for a line;
-    // only multipolygons are areas.
-    const owner = classify(t, t?.type === 'multipolygon');
+    // only multipolygons (and, for protected areas, boundary relations) are areas.
+    // (Administrative boundary relations with a place tag are municipal areas, not
+    // settlements: a boundary relation counts only as green land.)
+    const boundary = t?.type === 'boundary' && areaKind(t) === 'green';
+    const owner = classify(t, t?.type === 'multipolygon' || boundary);
     if (!owner) return;
     const members = item.members
       .filter((m) => m.type === 'way')
@@ -604,10 +679,12 @@ export async function readTrailFeatures(
     return out;
   };
   const builtUp: BuiltUpArea[] = [];
+  const green: BuiltUpArea[] = [];
   const lines: NamedLine[] = [];
   const add = (owner: Owner, rings: number[][]) => {
     if (rings.length === 0) return;
-    if (owner.builtUp) builtUp.push({ rings });
+    if (owner.area === 'green') green.push({ rings });
+    else if (owner.area) builtUp.push({ rings, kind: owner.area });
     if (owner.line && owner.names)
       for (const coords of rings) lines.push({ kind: owner.line, names: owner.names, coords });
   };
@@ -625,7 +702,7 @@ export async function readTrailFeatures(
         .map(coordsOf)
         .filter((c) => c.length >= 4);
     let owner: Owner = r;
-    if (r.builtUp) {
+    if (r.area) {
       const problem = multipolygonProblem(
         r.members.map((m) => ({ role: m.role, refs: wayRefs.get(m.ref) })),
         (id) => {
@@ -635,13 +712,31 @@ export async function readTrailFeatures(
       );
       if (problem) {
         skipped[problem]++;
-        owner = { ...r, builtUp: false };
+        owner = { ...(r.line ? { line: r.line } : {}), ...(r.names ? { names: r.names } : {}) };
       }
     }
     add(owner, ringsOf(r.members));
   }
+  // Green land matters only inside settlement place polygons: keep the green areas whose
+  // bounding box meets one's (a coarse grid of the place polygons' boxes).
+  const placeCells = new Set<number>();
+  for (const a of builtUp)
+    if (a.kind === 'place') {
+      const b = ringsBox(a.rings);
+      for (let i = Math.floor(b.minLat / 0.05); i <= Math.floor(b.maxLat / 0.05); i++)
+        for (let j = Math.floor(b.minLon / 0.05); j <= Math.floor(b.maxLon / 0.05); j++)
+          placeCells.add(i * 100_000 + j);
+    }
+  const nearPlaces = green.filter((a) => {
+    const b = ringsBox(a.rings);
+    for (let i = Math.floor(b.minLat / 0.05); i <= Math.floor(b.maxLat / 0.05); i++)
+      for (let j = Math.floor(b.minLon / 0.05); j <= Math.floor(b.maxLon / 0.05); j++)
+        if (placeCells.has(i * 100_000 + j)) return true;
+    return false;
+  });
   const result: TrailFeatures = {
     builtUp,
+    green: nearPlaces,
     lines,
     points,
     stats: {

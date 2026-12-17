@@ -1,15 +1,37 @@
 // Built-up land and the nature score (DESIGN §6.4).
 //
 // natureShare of a section = the share of its trail length outside built-up land in OSM
-// (osm.ts readTrailFeatures: landuse=residential|commercial|industrial|retail and settlement
-// `place` polygons). Measured on the piece's 50 m sample points: each point stands for the
-// ~50 m of trail after it, so a section from point lo to point hi counts points lo .. hi−1.
+// (osm.ts readTrailFeatures). A point is on built-up land (BuiltUpLand) when it is inside
+// landuse=residential|commercial|industrial|retail, or inside a settlement `place` polygon and
+// not on green land there (forest, farmland, scrub, nature reserves, protected areas…; not
+// leisure=park): "green inside towns", decided 2026-12-17. Measured on the piece's 50 m sample
+// points: each point stands for the ~50 m of trail after it, so a section from point lo to
+// point hi counts points lo .. hi−1.
 //
-// BuiltUpIndex answers "is this point on built-up land?" with a grid of the areas' bounding
-// boxes (cells of CELL_DEG) and, inside an area, the even-odd rule over its segments. Areas
-// with many segments keep them in latitude bands of BAND_DEG, so a test only looks at the
+// BuiltUpIndex answers "is this point inside any of these areas?" with a grid of the areas'
+// bounding boxes (cells of CELL_DEG) and, inside an area, the even-odd rule over its segments.
+// Areas with many segments keep them in latitude bands of BAND_DEG, so a test only looks at the
 // segments in its band.
 import type { BuiltUpArea } from '../osm.ts';
+
+/** Built-up land: built-up land use, or a place polygon away from green land. */
+export class BuiltUpLand {
+  private readonly landuse: BuiltUpIndex;
+  private readonly place: BuiltUpIndex;
+  private readonly green: BuiltUpIndex;
+
+  constructor(features: { builtUp: readonly BuiltUpArea[]; green: readonly BuiltUpArea[] }) {
+    // Areas without a kind (hand-made tests) count as built-up land use.
+    this.landuse = new BuiltUpIndex(features.builtUp.filter((a) => a.kind !== 'place'));
+    this.place = new BuiltUpIndex(features.builtUp.filter((a) => a.kind === 'place'));
+    this.green = new BuiltUpIndex(features.green);
+  }
+
+  contains(lat: number, lon: number): boolean {
+    if (this.landuse.contains(lat, lon)) return true;
+    return this.place.contains(lat, lon) && !this.green.contains(lat, lon);
+  }
+}
 
 const CELL_DEG = 0.01;
 const BAND_DEG = 0.002;

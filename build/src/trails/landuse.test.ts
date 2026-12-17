@@ -1,8 +1,8 @@
 // Built-up land and natureShare (DESIGN §6.4), and generated names from features (§6.3).
 import { describe, expect, it } from 'vitest';
-import { multipolygonProblem, type NamedLine, type NamedPoint } from '../osm.ts';
+import { areaKind, multipolygonProblem, type NamedLine, type NamedPoint } from '../osm.ts';
 import { at, straight } from './fixtures.ts';
-import { BuiltUpIndex, builtUpPrefix, natureShare } from './landuse.ts';
+import { BuiltUpIndex, BuiltUpLand, builtUpPrefix, natureShare } from './landuse.ts';
 import { generatedNames, NameFeatureIndex } from './names.ts';
 
 /** A closed ring through [x, y] corners (meters from ORIGIN), flat [lat, lon, …]. */
@@ -53,6 +53,48 @@ describe('BuiltUpIndex', () => {
       [0, 1010, false],
     ] as const)
       expect(index.contains(at(x, y).lat, at(x, y).lon), `${String(x)},${String(y)}`).toBe(want);
+  });
+});
+
+describe('BuiltUpLand (green inside towns)', () => {
+  // A town (place polygon) 0..3000 m with a forest at 1000..2000 m, a residential block
+  // inside the forest at 1400..1600 m, and a forest outside the town.
+  const land = new BuiltUpLand({
+    builtUp: [
+      { rings: [square(0, 0, 3000, 3000)], kind: 'place' },
+      { rings: [square(1400, 1400, 1600, 1600)], kind: 'landuse' },
+    ],
+    green: [{ rings: [square(1000, 1000, 2000, 2000)] }, { rings: [square(5000, 0, 6000, 1000)] }],
+  });
+  const inLand = (x: number, y: number) => {
+    const p = at(x, y);
+    return land.contains(p.lat, p.lon);
+  };
+  it('counts green land inside a place polygon as nature', () => {
+    expect(inLand(500, 500)).toBe(true);
+    expect(inLand(1200, 1200)).toBe(false);
+  });
+  it('keeps explicit built-up land use built-up, even on green land', () => {
+    expect(inLand(1500, 1500)).toBe(true);
+  });
+  it('is nature outside the town, green or not', () => {
+    expect(inLand(5500, 500)).toBe(false);
+    expect(inLand(4000, 500)).toBe(false);
+  });
+});
+
+describe('areaKind', () => {
+  it('sorts tags into built-up land use, green land and place polygons', () => {
+    expect(areaKind({ landuse: 'residential' })).toBe('landuse');
+    expect(areaKind({ landuse: 'forest' })).toBe('green');
+    expect(areaKind({ natural: 'scrub' })).toBe('green');
+    expect(areaKind({ leisure: 'nature_reserve' })).toBe('green');
+    expect(areaKind({ boundary: 'protected_area' })).toBe('green');
+    expect(areaKind({ place: 'city' })).toBe('place');
+    expect(areaKind({ leisure: 'park' })).toBeUndefined();
+    expect(areaKind({ place: 'island' })).toBeUndefined();
+    // Explicit built-up land use wins over everything.
+    expect(areaKind({ landuse: 'residential', natural: 'scrub', place: 'town' })).toBe('landuse');
   });
 });
 

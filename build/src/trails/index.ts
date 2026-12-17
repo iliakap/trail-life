@@ -22,7 +22,7 @@ import {
 } from '../osm.ts';
 import { assembleTrails, type AssembleResult, type TrailStats } from './assemble.ts';
 import { Dem, demSource, ensureDemTiles } from './dem.ts';
-import { BuiltUpIndex } from './landuse.ts';
+import { BuiltUpLand } from './landuse.ts';
 import { NameFeatureIndex } from './names.ts';
 
 export type BuildTrailsOptions = {
@@ -91,7 +91,7 @@ export async function loadTrailInputs(options: {
   osm: HikingRelationsResult;
   dem: Dem;
   /** Built-up land, for natureShare (DESIGN §6.4). */
-  builtUp: BuiltUpIndex;
+  builtUp: BuiltUpLand;
   /** Named features, for generated names (DESIGN §6.3). */
   nameFeatures: NameFeatureIndex;
   sources: { osm: SourceInfo; srtm: SourceInfo };
@@ -109,7 +109,7 @@ export async function loadTrailInputs(options: {
   return {
     osm,
     dem: new Dem(demDir),
-    builtUp: new BuiltUpIndex(features.builtUp),
+    builtUp: new BuiltUpLand(features),
     nameFeatures: new NameFeatureIndex(features),
     sources: { osm: extract.source, srtm: demSource(demDir) },
   };
