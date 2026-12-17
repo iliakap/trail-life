@@ -83,6 +83,8 @@ export function About({
         <h3>{t('about.disclaimerTitle')}</h3>
         <p>{t('about.disclaimer')}</p>
         <p>{t('about.noAlerts')}</p>
+        <h3>{t('about.privacyTitle')}</h3>
+        <p data-testid="about-privacy">{t('about.privacy')}</p>
         <h3>{t('about.creditsTitle')}</h3>
         <ul>
           {CREDITS.map((c) => (

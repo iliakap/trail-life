@@ -5,6 +5,8 @@ import type { Relaxation, SearchHit, SearchLeg, SearchResult } from '../protocol
 import { clock, duration, km } from './format.ts';
 import { lineLabel } from './legs.ts';
 import { Warnings } from './Warnings.tsx';
+import { StarButton } from './Favourites.tsx';
+import { isFavourite, type Favourite } from './personal.ts';
 import { TrailName } from './TrailName.tsx';
 
 /** Line labels in travel order: "405", or "Train" for rail (their names are long Hebrew). */
@@ -22,12 +24,16 @@ function Hit({
   hit: h,
   rank,
   result,
+  favourites,
   onOpen,
+  onToggleFavourite,
 }: {
   hit: SearchHit;
   rank: number;
   result: SearchResult;
+  favourites: readonly Favourite[];
   onOpen: (section: number) => void;
+  onToggleFavourite: (hit: SearchHit) => void;
 }) {
   const open = () => {
     onOpen(h.section);
@@ -77,6 +83,12 @@ function Hit({
           {t('results.openDetails')} <span className="flip">›</span>
         </div>
       </div>
+      <StarButton
+        starred={isFavourite(favourites, h)}
+        onToggle={() => {
+          onToggleFavourite(h);
+        }}
+      />
       {h.otherOptions.length > 0 && (
         <div className="hit-others">{tp('results.moreOptions', h.otherOptions.length)}</div>
       )}
@@ -127,10 +139,14 @@ function Empty({ result }: { result: SearchResult }) {
 
 export function Results({
   result,
+  favourites,
   onOpen,
+  onToggleFavourite,
 }: {
   result: SearchResult;
+  favourites: readonly Favourite[];
   onOpen: (section: number) => void;
+  onToggleFavourite: (hit: SearchHit) => void;
 }) {
   if (result.originStops === 0)
     return (
@@ -152,7 +168,15 @@ export function Results({
       ) : (
         <ol className="hits">
           {result.hits.map((h, i) => (
-            <Hit key={h.section} hit={h} rank={i + 1} result={result} onOpen={onOpen} />
+            <Hit
+              key={h.section}
+              hit={h}
+              rank={i + 1}
+              result={result}
+              favourites={favourites}
+              onOpen={onOpen}
+              onToggleFavourite={onToggleFavourite}
+            />
           ))}
         </ol>
       )}

@@ -272,6 +272,13 @@ export class DataEngine {
     return searchHikes({ meta, index, trails: this.#prepared }, params);
   }
 
+  /** Which of the OSM relations `ids` are in the loaded trails (favourites whose trail is gone). */
+  knownRelations(ids: readonly number[]): number[] {
+    if (!this.#trails) throw new LoadError('unknown', 'No trails loaded');
+    const have = new Set(this.#trails.pieces.map((p) => p.relationId));
+    return ids.filter((id) => have.has(id));
+  }
+
   /** The map geometry of a section and some stops' coordinates (detail view). Read-only. */
   sectionGeometry(section: number, stops: readonly number[]): SectionGeometry {
     if (!this.#meta || !this.#trails) throw new LoadError('unknown', 'No trails loaded');

@@ -39,6 +39,8 @@ export type DataClient = {
   search(params: SearchParams): Promise<SearchResult>;
   /** The map geometry of a section and the coordinates of some stops (detail view). */
   sectionGeometry(section: number, stops: readonly number[]): Promise<SectionGeometry>;
+  /** Which of the OSM relation ids the loaded trails have (needs a loaded day). */
+  knownRelations(ids: readonly number[]): Promise<number[]>;
   dispose(): void;
 };
 
@@ -125,6 +127,11 @@ export function createDataClient(
         stops: [...stops],
       }));
       if (r.type === 'sectionGeometry') return r.geometry;
+      throw unexpected(r);
+    },
+    async knownRelations(ids) {
+      const r = await request((id) => ({ type: 'knownRelations', id, ids: [...ids] }));
+      if (r.type === 'knownRelations') return r.ids;
       throw unexpected(r);
     },
     dispose() {

@@ -3,6 +3,7 @@ import { weekdayOf, type Manifest } from '@trail-transit/shared';
 import { locale, t } from '../i18n.ts';
 import { CITIES, cityName } from './cities.ts';
 import { duration } from './format.ts';
+import { MAX_HOME_NAME, pacePercent, PACE_STEPS, snapPace, type Home } from './personal.ts';
 
 /** The form's inputs, as the controls hold them. */
 export type FormValues = {
@@ -13,6 +14,8 @@ export type FormValues = {
   hikeMax: number;
   /** Minutes, or null for no deadline. */
   homeBy: number | null;
+  /** Personal speed factor (SearchParams.speedFactor): 1.2 = hikes take 20% longer. */
+  pace: number;
 };
 
 /**
@@ -27,12 +30,13 @@ export const DEFAULT_FORM: FormValues = {
   hikeMin: 180,
   hikeMax: 360,
   homeBy: DEFAULT_HOME_BY,
+  pace: 1,
 };
 
 export type Origin = {
   lat: number;
   lon: number;
-  /** City id for a picked city; 'gps' for the device's location. */
+  /** City id for a picked city; 'gps' for the device's location; 'home' for the saved home. */
   source: string;
   /** Accuracy in meters, for 'gps'. */
   accuracyM?: number;
@@ -49,6 +53,14 @@ export function dateLabel(iso: string): string {
 }
 
 type GeoState = 'idle' | 'locating' | 'denied' | 'unavailable' | 'failed';
+
+/** The pace slider's label: "Brisk: hikes take 20% less time than the standard estimate". */
+function paceText(pace: number): string {
+  const p = pacePercent(pace);
+  const name = t(p < 0 ? 'pace.brisk' : p > 0 ? 'pace.relaxed' : 'pace.average');
+  if (p === 0) return t('pace.standard', { name });
+  return t(p < 0 ? 'pace.faster' : 'pace.slower', { name, p: Math.abs(p) });
+}
 
 /** Ask the device for its position. Resolves with an Origin, or rejects with the GeoState to show. */
 function locate(): Promise<Origin> {
@@ -82,11 +94,15 @@ export function SearchForm(props: {
   onValues: (v: FormValues) => void;
   origin: Origin | undefined;
   onOrigin: (o: Origin | undefined) => void;
+  /** The saved home place, if any (kept in localStorage by the App). */
+  home: Home | undefined;
+  onHome: (h: Home | undefined) => void;
   canSearch: boolean;
   searching: boolean;
   onSearch: () => void;
 }) {
-  const { values: v, onValues, origin } = props;
+  const { values: v, onValues, origin, home } = props;
+  const homeName = home ? home.name || t('home.name') : '';
   const [geo, setGeo] = useState<GeoState>('idle');
   const citySelect = useRef<HTMLSelectElement>(null);
   const set = (patch: Partial<FormValues>) => {
@@ -176,11 +192,20 @@ export function SearchForm(props: {
             name="city"
             value={origin && origin.source !== 'gps' ? origin.source : ''}
             onChange={(e) => {
+              if (e.target.value === 'home' && home) {
+                props.onOrigin({ lat: home.lat, lon: home.lon, source: 'home' });
+                return;
+              }
               const c = CITIES.find((x) => x.id === e.target.value);
               props.onOrigin(c ? { lat: c.lat, lon: c.lon, source: c.id } : undefined);
             }}
           >
             <option value="">{t('location.choose')}</option>
+            {home && (
+              <option value="home" data-testid="home-option">
+                {homeName}
+              </option>
+            )}
             {CITIES.map((c) => (
               <option key={c.id} value={c.id}>
                 {cityName(c)}
@@ -188,6 +213,50 @@ export function SearchForm(props: {
             ))}
           </select>
         </label>
+        {origin && origin.source !== 'home' && (
+          <button
+            type="button"
+            name="saveHome"
+            className="small"
+            onClick={() => {
+              props.onHome({ name: home?.name ?? '', lat: origin.lat, lon: origin.lon });
+              props.onOrigin({ lat: origin.lat, lon: origin.lon, source: 'home' });
+            }}
+          >
+            {t('home.save')}
+          </button>
+        )}
+        {origin?.source === 'home' && home && (
+          <div className="home-edit">
+            <p className="hint" role="status">
+              {t('home.using', { name: homeName })} {t('home.saved')}
+            </p>
+            <label className="field">
+              <span>{t('home.rename')}</span>
+              <input
+                type="text"
+                name="homeName"
+                maxLength={MAX_HOME_NAME}
+                placeholder={t('home.name')}
+                value={home.name}
+                onChange={(e) => {
+                  props.onHome({ ...home, name: e.target.value });
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              name="clearHome"
+              className="small"
+              onClick={() => {
+                props.onHome(undefined);
+                props.onOrigin(undefined);
+              }}
+            >
+              {t('home.clear')}
+            </button>
+          </div>
+        )}
       </fieldset>
 
       <div className="row">
@@ -274,6 +343,31 @@ export function SearchForm(props: {
             ))}
           </select>
         </label>
+      </div>
+
+      <div className="field pace">
+        <label htmlFor="pace">{t('pace.label')}</label>
+        <input
+          id="pace"
+          type="range"
+          name="pace"
+          min={0}
+          max={PACE_STEPS.length - 1}
+          step={1}
+          value={PACE_STEPS.indexOf(snapPace(v.pace))}
+          aria-valuetext={paceText(v.pace)}
+          onChange={(e) => {
+            set({ pace: PACE_STEPS[Number(e.target.value)] ?? 1 });
+          }}
+        />
+        <div className="pace-ends" aria-hidden="true">
+          <span>{t('pace.brisk')}</span>
+          <span>{t('pace.average')}</span>
+          <span>{t('pace.relaxed')}</span>
+        </div>
+        <span className="hint" data-testid="pace-text">
+          {paceText(v.pace)}
+        </span>
       </div>
 
       <button type="submit" name="search" className="primary" disabled={!props.canSearch}>

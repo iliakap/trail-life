@@ -22,6 +22,7 @@ import { itineraryProblems, sectionPairReference } from '@trail-transit/shared/t
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dataDir, loadSearchContext, readDataFile, readManifest } from '../scripts/node-data.ts';
 import { DataEngine } from './loader/engine.ts';
+import { favouriteOf, matchFavourite } from './ui/personal.ts';
 
 const dir = dataDir();
 const manifest: Manifest | undefined = (() => {
@@ -189,6 +190,86 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
     expect(timed).toBeGreaterThan(1000);
     expect(timed).toBe(scan.feasible);
     expect(mismatches).toBe(0);
+  });
+
+  it('speedFactor 1 is byte-identical, 1.3 shrinks the feasible set and stretches hikes', () => {
+    const params = paramsFor(weekday);
+    const strip = (r: SearchResult) => JSON.stringify(withoutTimings(r));
+    const base = searchHikes(context(weekday), params);
+    expect(strip(searchHikes(context(weekday), { ...params, speedFactor: 1 }))).toBe(strip(base));
+    const slow = searchHikes(context(weekday), { ...params, speedFactor: 1.3 });
+    expect(slow.feasibleSections).toBeLessThan(base.feasibleSections);
+    expect(slow.hits.length).toBeGreaterThan(10);
+    const slowParams = { ...params, speedFactor: 1.3 };
+    for (const h of slow.hits) {
+      expect(h.hikeMinutes).toBeGreaterThanOrEqual(params.hikeMinutes.min);
+      expect(h.hikeMinutes).toBeLessThanOrEqual(params.hikeMinutes.max);
+      expect(itineraryProblems(h, slowParams, slow.homeBy), h.name).toEqual([]);
+      // Walks and trail are each Naismith x 1.3.
+      const naismith = ((h.trailM + h.walkToTrailM + h.walkFromTrailM) / 1000) * 15 + h.climbM / 10;
+      expect(h.hikeMinutes).toBeCloseTo(naismith * 1.3, 6);
+    }
+  });
+
+  it('the section scan agrees with the reference at speedFactor 1.2', () => {
+    const { index: ix, trails: prep } = context(weekday);
+    const near = stopsNear(ix, AZRIELI.lat, AZRIELI.lon, 1000);
+    const walk = new Int32Array(ix.tt.stopCount);
+    for (const n of near) walk[n.stop] = n.minutes;
+    const out = forward(
+      ix,
+      near.map((n) => ({ stop: n.stop, time: 480 + n.minutes, walkMinutes: n.minutes })),
+    );
+    const back = backward(
+      ix,
+      near.map((n) => ({ stop: n.stop, time: dayEnd(ix.tt) - n.minutes, walkMinutes: n.minutes })),
+    );
+    const f = chooseJourneys(ix, out, prep.accessStops, walk, 120, 'tightened');
+    const b = chooseJourneys(ix, back, prep.accessStops, walk, 120, 'tightened');
+    const scan = scanSections(prep, f, b, 180, 360, 1.2);
+    let timed = 0;
+    let mismatches = 0;
+    prep.trails.sections.forEach((s, i) => {
+      const nature = prep.secNature[i] ?? NaN;
+      const ref = sectionPairReference(
+        prep.trails,
+        s,
+        f,
+        b,
+        180,
+        360,
+        nature,
+        MIN_NATURE_SHARE,
+        1.2,
+      );
+      if (!ref) {
+        if (scan.fromIdx[i] !== -1) mismatches++;
+        return;
+      }
+      timed++;
+      if (scan.hike[i] !== ref.hike || scan.margin[i] !== ref.margin || scan.score[i] !== ref.score)
+        mismatches++;
+    });
+    expect(timed).toBeGreaterThan(500);
+    expect(timed).toBe(scan.feasible);
+    expect(mismatches).toBe(0);
+  });
+
+  it('a favourite is found among every trail (limit 2000) and survives a speed change', () => {
+    const params = paramsFor(weekday);
+    const all = searchHikes(context(weekday), { ...params, limit: 2000 });
+    expect(all.hits.length).toBe(all.feasibleTrails);
+    const last = all.hits.at(-1);
+    if (!last) throw new Error('no hits');
+    const fav = favouriteOf(last);
+    expect(matchFavourite(fav, [last, ...last.otherOptions])).toBe(last);
+    const slow = searchHikes(context(weekday), { ...params, limit: 2000, speedFactor: 1.5 });
+    const same = slow.hits.find((h) => h.relationId === fav.relationId);
+    // Slower pace: its trail either still fits (and matches by stretch) or is gone from the list.
+    if (same) {
+      const m = matchFavourite(fav, [same, ...same.otherOptions]);
+      if (m) expect(m.relationId).toBe(fav.relationId);
+    }
   });
 
   it("the engine (the worker's code) returns exactly the pure search's result", async () => {

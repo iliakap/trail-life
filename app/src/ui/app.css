@@ -573,3 +573,123 @@ button.link {
 .map {
   direction: ltr;
 }
+
+/* Pace slider, saved home, favourites. Logical properties only (works in both directions). */
+.pace input[type='range'] {
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  accent-color: var(--accent);
+}
+
+.pace-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+.home-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+
+.home-edit .field {
+  margin-block-start: 0;
+}
+
+.field.location button.small {
+  margin-block-start: 0.5rem;
+  align-self: flex-start;
+}
+
+button.star {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  font-size: 1.5rem;
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
+}
+
+button.star.starred {
+  color: #c98a00;
+}
+
+.hit {
+  position: relative;
+}
+
+.hit > button.star {
+  position: absolute;
+  inset-block-start: 0.2rem;
+  inset-inline-end: 0;
+}
+
+.hit .hit-name {
+  padding-inline-end: 2.9rem;
+}
+
+.detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.detail-head .detail-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.fav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  border-top: 1px solid var(--border);
+}
+
+.fav-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  border-color: transparent;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.fav-name {
+  font-weight: 600;
+}
+
+.fav-facts {
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+
+.fav-note {
+  flex-basis: 100%;
+  margin-block: 0 0.5rem;
+  padding-inline: 0.75rem;
+}

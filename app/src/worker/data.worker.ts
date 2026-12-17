@@ -51,6 +51,8 @@ async function handle(req: WorkerRequest): Promise<void> {
     } else if (req.type === 'sectionGeometry') {
       const geometry = engine.sectionGeometry(req.section, req.stops);
       post({ type: 'sectionGeometry', id: req.id, geometry });
+    } else if (req.type === 'knownRelations') {
+      post({ type: 'knownRelations', id: req.id, ids: engine.knownRelations(req.ids) });
     } else {
       post({ type: 'searchResult', id: req.id, result: engine.search(req.params) });
     }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Manifest } from '@trail-transit/shared';
+import { DEFAULT_RESULT_LIMIT, type Manifest } from '@trail-transit/shared';
 import { fetchManifest } from '../loader/engine.ts';
 import { setLang, t, useLang } from '../i18n.ts';
 import type {
@@ -15,9 +15,22 @@ import { useUpdateReady, whenControlled } from '../pwa.ts';
 import { createDataClient, isCancelled, WorkerError, type DataClient } from '../worker/client.ts';
 import { About } from './About.tsx';
 import { Detail } from './Detail.tsx';
+import { Favourites, type FavouriteNote } from './Favourites.tsx';
 import { Footer } from './Footer.tsx';
 import { clock, parseClock } from './format.ts';
 import { LoadStatus, type LoadState } from './LoadStatus.tsx';
+import {
+  loadFavourites,
+  loadHome,
+  loadPace,
+  matchFavourite,
+  saveFavourites,
+  saveHome,
+  savePace,
+  toggleFavourite,
+  type Favourite,
+  type Home,
+} from './personal.ts';
 import { Results } from './Results.tsx';
 import { DEFAULT_FORM, SearchForm, type FormValues, type Origin } from './SearchForm.tsx';
 import { Summary } from './Summary.tsx';
@@ -61,6 +74,9 @@ type SearchState =
   | { status: 'done'; result: SearchResult; origin: [lat: number, lon: number] }
   | { status: 'error'; error: WorkerErrorInfo };
 
+/** A favourite's lookup asks for this many trails, so it is found wherever it ranks. */
+const FAVOURITE_SEARCH_LIMIT = 2000;
+
 const HASH = /^#hike=(\d+)$/;
 
 /** The section the URL hash asks for (`#hike=<section>`), if any. */
@@ -101,8 +117,15 @@ export function App() {
   const [client, setClient] = useState<DataClient>();
   const [date, setDate] = useState('');
   const [load, setLoad] = useState<LoadState>({ status: 'idle' });
-  const [form, setForm] = useState<FormValues>(DEFAULT_FORM);
-  const [origin, setOrigin] = useState<Origin>();
+  const [form, setForm] = useState<FormValues>(() => ({ ...DEFAULT_FORM, pace: loadPace() }));
+  // The saved home (localStorage only) is the starting point until another one is picked.
+  const [home, setHomeState] = useState<Home | undefined>(() => loadHome());
+  const [origin, setOrigin] = useState<Origin | undefined>(() => {
+    const h = loadHome();
+    return h ? { lat: h.lat, lon: h.lon, source: 'home' } : undefined;
+  });
+  const [favourites, setFavourites] = useState<Favourite[]>(() => loadFavourites());
+  const [favNote, setFavNote] = useState<FavouriteNote>();
   const [search, setSearch] = useState<SearchState>({ status: 'idle' });
   // Only the newest search's answer is shown, and only for the date chosen now.
   const [openSection, setOpenSection] = useState<number | undefined>(undefined);
@@ -224,7 +247,35 @@ export function App() {
     origin !== undefined &&
     departure !== undefined;
 
-  const runSearch = () => {
+  const setHome = (h: Home | undefined) => {
+    setHomeState(h);
+    saveHome(h);
+  };
+  const setValues = (v: FormValues) => {
+    if (v.pace !== form.pace) savePace(v.pace);
+    setForm(v);
+  };
+  const toggleStar = (hit: SearchHit) => {
+    setFavourites((list) => {
+      const next = toggleFavourite(list, hit);
+      saveFavourites(next);
+      return next;
+    });
+  };
+  const removeFavourite = (f: Favourite) => {
+    setFavourites((list) => {
+      const next = list.filter((x) => x.key !== f.key);
+      saveFavourites(next);
+      return next;
+    });
+    setFavNote(undefined);
+  };
+
+  /**
+   * Search; with `fav`, look that favourite up in the result (asking for every trail) and open
+   * its best matching section, or say it isn't reachable with these settings.
+   */
+  const runSearch = (fav?: Favourite) => {
     if (!client || !origin || departure === undefined) return;
     clearHash();
     setOpenSection(undefined);
@@ -235,6 +286,8 @@ export function App() {
       earliestDeparture: Math.max(departure, nowAtSearch),
       maxTransportMinutes: form.transportMinutes,
       hikeMinutes: { min: form.hikeMin, max: form.hikeMax },
+      ...(form.pace === 1 ? {} : { speedFactor: form.pace }),
+      ...(fav ? { limit: FAVOURITE_SEARCH_LIMIT } : {}),
       ...(form.homeBy === null ? {} : { homeBy: form.homeBy }),
     };
     const seq = ++searchSeq.current;
@@ -243,13 +296,51 @@ export function App() {
       .search(params)
       .then((result) => {
         if (seq !== searchSeq.current || result.date !== shownDate.current) return;
-        setSearch({ status: 'done', result, origin: [params.origin.lat, params.origin.lon] });
+        let shownResult = result;
+        let match: SearchHit | undefined;
+        if (fav) {
+          // Show the usual list, as far down as the favourite's trail ranks.
+          const rank = result.hits.findIndex((h) => h.relationId === fav.relationId);
+          const top = result.hits[rank];
+          match = top && matchFavourite(fav, [top, ...top.otherOptions]);
+          const keep = Math.max(DEFAULT_RESULT_LIMIT, match ? rank + 1 : 0);
+          shownResult = { ...result, hits: result.hits.slice(0, keep) };
+        }
+        setSearch({
+          status: 'done',
+          result: shownResult,
+          origin: [params.origin.lat, params.origin.lon],
+        });
         if (import.meta.env.DEV)
-          Object.assign(window, { __trailTransitSearch: { params, result } });
+          Object.assign(window, { __trailTransitSearch: { params, result: shownResult } });
+        if (fav) {
+          if (match) {
+            setFavNote(undefined);
+            openDetail(match.section);
+          } else setFavNote({ key: fav.key, kind: 'unreachable' });
+        }
       })
       .catch((e: unknown) => {
         if (seq !== searchSeq.current || isCancelled(e)) return;
         setSearch({ status: 'error', error: toError(e) });
+      });
+  };
+
+  /** A favourite was tapped: is its trail still in the data, then search and jump to it. */
+  const openFavourite = (fav: Favourite) => {
+    if (!client || !canSearch) {
+      setFavNote({ key: fav.key, kind: 'needOrigin' });
+      return;
+    }
+    setFavNote({ key: fav.key, kind: 'checking' });
+    client
+      .knownRelations([fav.relationId])
+      .then((known) => {
+        if (known.length === 0) setFavNote({ key: fav.key, kind: 'gone' });
+        else runSearch(fav);
+      })
+      .catch((e: unknown) => {
+        if (!isCancelled(e)) setFavNote(undefined);
       });
   };
 
@@ -323,6 +414,8 @@ export function App() {
             family={shown.family}
             origin={search.origin}
             date={search.result.date}
+            favourites={favourites}
+            onToggleFavourite={toggleStar}
             onBack={closeDetail}
             onSwitch={switchDetail}
           />
@@ -337,14 +430,24 @@ export function App() {
                 if (manifest.days.some((x) => x.date === d)) setDate(d);
               }}
               values={form}
-              onValues={setForm}
+              onValues={setValues}
               origin={origin}
               onOrigin={setOrigin}
+              home={home}
+              onHome={setHome}
               canSearch={canSearch}
               searching={search.status === 'running'}
-              onSearch={runSearch}
+              onSearch={() => {
+                runSearch();
+              }}
             />
           )}
+          <Favourites
+            list={favourites}
+            note={favNote}
+            onOpen={openFavourite}
+            onRemove={removeFavourite}
+          />
           <LoadStatus
             manifest={mstate}
             load={load}
@@ -365,7 +468,12 @@ export function App() {
             </p>
           )}
           {search.status === 'done' && search.result.date === date && (
-            <Results result={search.result} onOpen={openDetail} />
+            <Results
+              result={search.result}
+              favourites={favourites}
+              onOpen={openDetail}
+              onToggleFavourite={toggleStar}
+            />
           )}
           {load.status === 'loaded' && (
             <details>

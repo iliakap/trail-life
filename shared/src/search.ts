@@ -249,6 +249,13 @@ export type SearchHit = {
   /** The piece is a closed loop; pieceLengthM is then one lap. */
   isLoop: boolean;
   pieceLengthM: number;
+  /**
+   * Where the section starts and ends along its piece (distM of its access points, meters; a
+   * loop's positions are taken modulo the lap). Stable across data builds, unlike `section`:
+   * with relationId they identify a hike for favourites (app/src/ui/personal.ts).
+   */
+  startAlongM: number;
+  endAlongM: number;
   /** Trail length and climb of the section, meters. */
   trailM: number;
   climbM: number;
@@ -1489,6 +1496,11 @@ function buildHit(x: HitInput): SearchHit {
   const arriveStart = out.time;
   const lastRideHome = back.time;
   const trailMinutes = naismithMinutes(section.trailM, section.climbM) * x.speedFactor;
+  const along = (ap: number): number => {
+    const d = piece.points.distM[prep.trails.accessPoints[ap]!.point]!;
+    const len = prep.pieceLengthM[p]!;
+    return prep.pieceIsLoop[p] === 1 && len > 0 ? d % len : d;
+  };
   const margin = lastRideHome - arriveStart - x.hikeMinutes;
 
   const stopInfo = (s: number): SearchStop => {
@@ -1609,6 +1621,8 @@ function buildHit(x: HitInput): SearchHit {
     colour: piece.colour,
     isLoop: prep.pieceIsLoop[p] === 1,
     pieceLengthM: prep.pieceLengthM[p]!,
+    startAlongM: along(section.from),
+    endAlongM: along(section.to),
     trailM: section.trailM,
     climbM: section.climbM,
     trailMinutes,

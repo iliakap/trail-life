@@ -101,7 +101,9 @@ export type WorkerRequest =
   | { type: 'load'; id: number; date: string }
   | { type: 'search'; id: number; params: SearchParams }
   /** The geometry of `section` and the coordinates of `stops` (stop numbers). Never skipped. */
-  | { type: 'sectionGeometry'; id: number; section: number; stops: number[] };
+  | { type: 'sectionGeometry'; id: number; section: number; stops: number[] }
+  /** Which of these OSM relation ids the loaded trails still have. Never skipped. */
+  | { type: 'knownRelations'; id: number; ids: number[] };
 
 /** Worker -> main thread. */
 export type WorkerResponse =
@@ -109,4 +111,5 @@ export type WorkerResponse =
   | { type: 'loaded'; id: number; summary: LoadSummary }
   | { type: 'searchResult'; id: number; result: SearchResult }
   | { type: 'sectionGeometry'; id: number; geometry: SectionGeometry }
+  | { type: 'knownRelations'; id: number; ids: number[] }
   | { type: 'error'; id: number; error: WorkerErrorInfo };

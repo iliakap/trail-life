@@ -728,18 +728,16 @@ describe('speedFactor', () => {
     const baseScan = scanSections(ctx.trails, ...scanInputs(ctx), 30, 120);
     expect(slowScan.feasible).toBeLessThan(baseScan.feasible);
     for (let i = 0; i < baseScan.hike.length; i++) {
-      if (slowScan.fromIdx[i]! < 0 || slowScan.fromIdx[i] !== baseScan.fromIdx[i]) continue;
-      if (slowScan.toIdx[i] !== baseScan.toIdx[i]) continue;
-      expect(slowScan.hike[i]).toBeCloseTo(baseScan.hike[i]! * 1.3, 9);
+      const same =
+        slowScan.fromIdx[i] === baseScan.fromIdx[i] && slowScan.toIdx[i] === baseScan.toIdx[i];
+      if (slowScan.fromIdx[i] === -1 || !same) continue;
+      expect(slowScan.hike[i]).toBeCloseTo((baseScan.hike[i] ?? NaN) * 1.3, 9);
     }
     for (const h of slow.hits) {
       expect(h.hikeMinutes).toBeGreaterThanOrEqual(30);
       expect(h.hikeMinutes).toBeLessThanOrEqual(120);
       expect(itineraryProblems(h, { ...params, speedFactor: 1.3 }, slow.homeBy)).toEqual([]);
-      expect(h.trailMinutes).toBeCloseTo(
-        (h.trailM / 1000) * 15 * 1.3 + (h.climbM / 10) * 1.3,
-        9,
-      );
+      expect(h.trailMinutes).toBeCloseTo((h.trailM / 1000) * 15 * 1.3 + (h.climbM / 10) * 1.3, 9);
     }
   });
 
@@ -760,7 +758,10 @@ describe('speedFactor', () => {
         MIN_NATURE_SHARE,
         1.2,
       );
-      if (!ref) return void expect(scan.fromIdx[i]).toBe(-1);
+      if (!ref) {
+        expect(scan.fromIdx[i]).toBe(-1);
+        return;
+      }
       timed++;
       expect(scan.hike[i]).toBe(ref.hike);
     });

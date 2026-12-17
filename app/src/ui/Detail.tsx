@@ -9,6 +9,8 @@ import { detailModel, googleMapsLink, type LatLon, type Step } from './detail.ts
 import { clock, duration, km } from './format.ts';
 import { stopLabel } from './legs.ts';
 import { TrailName } from './TrailName.tsx';
+import { StarButton } from './Favourites.tsx';
+import { isFavourite, type Favourite } from './personal.ts';
 import { Warnings } from './Warnings.tsx';
 
 // MapLibre is large: its own chunk, fetched when a detail view opens.
@@ -45,6 +47,8 @@ export function Detail({
   family,
   origin,
   date,
+  favourites,
+  onToggleFavourite,
   onBack,
   onSwitch,
 }: {
@@ -56,6 +60,8 @@ export function Detail({
   origin: LatLon;
   /** The service day of the result. */
   date: string;
+  favourites: readonly Favourite[];
+  onToggleFavourite: (hit: SearchHit) => void;
   onBack: () => void;
   onSwitch: (section: number) => void;
 }) {
@@ -95,9 +101,17 @@ export function Detail({
         </span>{' '}
         {t('detail.back')}
       </button>
-      <h2 className="detail-name">
-        <TrailName hit={hit} />
-      </h2>
+      <div className="detail-head">
+        <h2 className="detail-name">
+          <TrailName hit={hit} />
+        </h2>
+        <StarButton
+          starred={isFavourite(favourites, hit)}
+          onToggle={() => {
+            onToggleFavourite(hit);
+          }}
+        />
+      </div>
       <p className="detail-facts">
         {km(hit.trailM)} · {t('results.climb', { m: num(Math.round(hit.climbM)) })} ·{' '}
         {t('results.hike', { d: duration(hit.hikeMinutes) })}
