@@ -209,6 +209,8 @@ export type SearchRideLeg = {
   routeType: number;
   /** Operator name (English when known). */
   agency: string;
+  /** Operator name in Hebrew (meta), '' when unknown. */
+  agencyHe: string;
   from: SearchStop;
   to: SearchStop;
   departure: number;
@@ -1510,6 +1512,7 @@ function buildHit(x: HitInput): SearchHit {
         longName: route.longName,
         routeType: route.type,
         agency: agency?.nameEn ?? agency?.name ?? '',
+        agencyHe: agency?.name ?? '',
         from: stopInfo(leg.fromStop),
         to: stopInfo(leg.toStop),
         departure: leg.departure,

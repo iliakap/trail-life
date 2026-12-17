@@ -111,6 +111,8 @@ Stop numbering must be the same in every day file and in `meta.json` and `trails
 
 The app downloads `manifest.json`, `meta`, `trails`, and only the timetable for the date you picked. All of them are cached by the service worker. Files are gzipped ahead of time and unpacked with `DecompressionStream('gzip')`, because GitHub Pages doesn't reliably compress binary files. Brotli would make the timetable 2.2 MB instead of 3.6 MB, but browsers can't reliably unpack it yet.
 
+**Service worker (`app/src/sw/sw.ts`, built by `vite-plugin-pwa` in injectManifest mode).** The app shell is precached by Workbox. `manifest.json` and `version.txt` are network-first (4 s timeout, last answer as the fallback). The loader asks for each data file as `<file>?v=<first 16 hex of its sha256>`, so a new build is a new URL: data files are cache-first by URL, only the ones the app actually fetched (the days the user opened) are stored, and every fresh manifest evicts entries it no longer names. Map tiles (OpenTopoMap) get a runtime cache of at most 300 tiles and 7 days, never precached. On the very first visit the app waits (at most 4 s) for the worker to take control before fetching data, so that first load is cached too.
+
 ---
 
 ## 5. Data formats

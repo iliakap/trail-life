@@ -24,6 +24,7 @@ export const GTFS_FILES = [
   'stops.txt',
   'trips.txt',
   'stop_times.txt',
+  'translations.txt',
 ] as const;
 
 export type GtfsSource = {
@@ -141,8 +142,11 @@ export async function readZipDirectory(path: string): Promise<ZipEntry[]> {
 async function extractEntry(zip: string, entry: ZipEntry, dest: string): Promise<void> {
   const fh = await open(zip, 'r');
   const local = Buffer.alloc(30);
-  await fh.read(local, 0, 30, entry.offset);
-  await fh.close();
+  try {
+    await fh.read(local, 0, 30, entry.offset);
+  } finally {
+    await fh.close();
+  }
   if (local.readUInt32LE(0) !== 0x04034b50) throw new Error(`${entry.name}: bad local header`);
   const start = entry.offset + 30 + local.readUInt16LE(26) + local.readUInt16LE(28);
   let crc = 0;
@@ -157,9 +161,16 @@ async function extractEntry(zip: string, entry: ZipEntry, dest: string): Promise
   const raw = createReadStream(zip, { start, end: start + entry.compressed - 1 });
   const part = `${dest}.part`;
   const out = createWriteStream(part);
-  if (entry.method === 8) await pipeline(raw, createInflateRaw(), check, out);
-  else if (entry.method === 0) await pipeline(raw, check, out);
-  else throw new Error(`${entry.name}: unsupported compression method ${String(entry.method)}`);
+  try {
+    if (entry.method === 8) await pipeline(raw, createInflateRaw(), check, out);
+    else if (entry.method === 0) await pipeline(raw, check, out);
+    else throw new Error(`${entry.name}: unsupported compression method ${String(entry.method)}`);
+  } catch (e) {
+    raw.destroy();
+    out.destroy();
+    await rm(part, { force: true });
+    throw e;
+  }
   if (size !== entry.size || crc !== entry.crc) throw new Error(`${entry.name}: CRC/size mismatch`);
   await rename(part, dest);
 }
@@ -187,6 +198,9 @@ export async function ensureGtfs(options: { refresh?: boolean } = {}): Promise<G
     if (age < MAX_AGE_MS) {
       try {
         await readZipDirectory(zip);
+        // The sidecar must describe this very zip (a crash could leave a new zip next to an old sidecar).
+        if ((await sha256File(zip)) !== sidecar.sha256)
+          throw new Error('does not match its sidecar');
         usable = true;
         log(`using cached GTFS zip fetched ${(age / 3600e3).toFixed(1)} h ago`);
       } catch (e) {
@@ -195,33 +209,59 @@ export async function ensureGtfs(options: { refresh?: boolean } = {}): Promise<G
     } else log(`cached GTFS zip is ${(age / 3600e3).toFixed(1)} h old; downloading again`);
   }
   if (!usable) {
-    const updatedAt = await download(GTFS_URL, zip);
-    const entries = await readZipDirectory(zip); // is it a complete zip?
-    for (const f of GTFS_FILES)
-      if (!entries.some((e) => e.name === f)) throw new Error(`GTFS zip lacks ${f}`);
-    sidecar = {
-      url: GTFS_URL,
-      fetchedAt: new Date().toISOString(),
-      sha256: await sha256File(zip),
-      ...(updatedAt ? { updatedAt } : {}),
-    };
+    // Download next to the final name and validate there, so a bad download never replaces a good zip.
+    const fresh = `${zip}.new-${String(process.pid)}`;
+    try {
+      const updatedAt = await download(GTFS_URL, fresh);
+      const entries = await readZipDirectory(fresh); // is it a complete zip?
+      for (const f of GTFS_FILES)
+        if (!entries.some((e) => e.name === f)) throw new Error(`GTFS zip lacks ${f}`);
+      sidecar = {
+        url: GTFS_URL,
+        fetchedAt: new Date().toISOString(),
+        sha256: await sha256File(fresh),
+        ...(updatedAt ? { updatedAt } : {}),
+      };
+    } catch (e) {
+      await rm(fresh, { force: true });
+      throw e;
+    }
+    // Sidecar first, then the zip: the sha check above catches a crash between the two.
     await writeFile(sidecarPath, JSON.stringify(sidecar, null, 2));
+    await rename(fresh, zip);
   }
   if (!sidecar) throw new Error('no sidecar');
 
   const stamp = join(dir, '.sha256');
   const have = existsSync(stamp) ? (await readFile(stamp, 'utf8')).trim() : '';
-  if (have !== sidecar.sha256 || GTFS_FILES.some((f) => !existsSync(join(dir, f)))) {
+  const stale = have !== sidecar.sha256;
+  if (stale || GTFS_FILES.some((f) => !existsSync(join(dir, f)))) {
     log('unzipping GTFS (checking CRC-32)');
     const entries = await readZipDirectory(zip);
-    await rm(dir, { recursive: true, force: true });
-    await mkdir(dir, { recursive: true });
-    for (const f of GTFS_FILES) {
-      const entry = entries.find((e) => e.name === f);
-      if (!entry) throw new Error(`GTFS zip lacks ${f}`);
-      await extractEntry(zip, entry, join(dir, f));
+    // Same zip, some file missing: add just those files (others may be reading the rest).
+    // New zip: extract into a sibling dir and swap it in, so readers of the old files never see a
+    // half-empty dir.
+    const target = stale ? `${dir}.new-${String(process.pid)}` : dir;
+    if (stale) await rm(target, { recursive: true, force: true });
+    await mkdir(target, { recursive: true });
+    try {
+      for (const f of GTFS_FILES) {
+        if (!stale && existsSync(join(dir, f))) continue;
+        const entry = entries.find((e) => e.name === f);
+        if (!entry) throw new Error(`GTFS zip lacks ${f}`);
+        await extractEntry(zip, entry, join(target, f));
+      }
+      await writeFile(join(target, '.sha256'), sidecar.sha256);
+    } catch (e) {
+      if (stale) await rm(target, { recursive: true, force: true });
+      throw e;
     }
-    await writeFile(stamp, sidecar.sha256);
+    if (stale) {
+      const old = `${dir}.old-${String(process.pid)}`;
+      if (existsSync(dir)) await rename(dir, old);
+      await rename(target, dir);
+      await rm(old, { recursive: true, force: true });
+    }
   }
   return {
     dir,
@@ -285,4 +325,41 @@ export async function streamCsv(
     n++;
   }
   return n;
+}
+
+/** stops.txt writes a quote in a name as two apostrophes; translations.txt uses a real quote. */
+export function translationKey(hebrew: string): string {
+  return hebrew.replaceAll("''", '"');
+}
+
+/**
+ * English names from translations.txt, keyed by the Hebrew text. The MOT feed uses the old
+ * three-column form `trans_id,lang,translation` (trans_id is the Hebrew name itself; lang HE,
+ * EN or AR), not the standard table_name/field_name/record_id one.
+ */
+export async function loadTranslations(path: string): Promise<Map<string, string>> {
+  // Not splitCsvLine: the file has bare quotes inside unquoted fields (`בי"ס בר לב,EN,Bar Lev School`).
+  // The language code is the last `,HE|EN|AR,` on the line.
+  const en = new Map<string, string>();
+  const unquote = (v: string) =>
+    v.length >= 2 && v.startsWith('"') && v.endsWith('"')
+      ? v.slice(1, -1).replaceAll('""', '"')
+      : v;
+  const rl = createInterface({ input: createReadStream(path, { encoding: 'utf8' }) });
+  let header = true;
+  for await (const raw of rl) {
+    const line = raw.replace(/^\uFEFF/, '').trimEnd();
+    if (header) {
+      header = false;
+      if (line !== 'trans_id,lang,translation')
+        throw new Error(`${path}: expected the header trans_id,lang,translation, got "${line}"`);
+      continue;
+    }
+    const m = /^(.*),(HE|EN|AR),(.*)$/.exec(line);
+    if (m?.[2] !== 'EN') continue;
+    const key = translationKey(unquote(m[1] ?? '').trim());
+    const text = unquote(m[3] ?? '').trim();
+    if (key !== '' && text !== '' && !en.has(key)) en.set(key, text);
+  }
+  return en;
 }

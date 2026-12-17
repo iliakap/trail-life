@@ -1,6 +1,6 @@
-// The leg list of a result as plain text lines (the MVP's stand-in for the detail view):
+// The leg list of a result as plain text lines (used by the detail view):
 // walk → ride(s) → walk to the trail → hike → walk to the stop → ride(s) → walk home.
-import { t } from '../i18n.ts';
+import { getLang, num, t } from '../i18n.ts';
 import type { SearchHit, SearchLeg, SearchRideLeg, SearchStop } from '../protocol.ts';
 import { clock, duration, km } from './format.ts';
 
@@ -13,9 +13,14 @@ export function isolate(text: string): string {
   return `\u2068${text}\u2069`;
 }
 
-/** "Stop name [12345]" (English name when known; no brackets without a code). */
+/** A name in the current language: Hebrew, or English when known (else Hebrew). */
+export function localName(he: string, en: string | undefined): string {
+  return getLang() === 'he' ? he : (en ?? he);
+}
+
+/** "Stop name [12345]" (no brackets without a code). */
 export function stopLabel(s: SearchStop): string {
-  const name = isolate(s.nameEn ?? s.name);
+  const name = isolate(localName(s.name, s.nameEn));
   return s.code === '' ? name : t('legs.stopCode', { name, code: s.code });
 }
 
@@ -24,11 +29,11 @@ export function lineLabel(l: SearchRideLeg): string {
   return l.routeType === 2 ? t('results.train') : t('legs.line', { line: isolate(l.line) });
 }
 
-function legText(l: SearchLeg): string {
+export function legText(l: SearchLeg): string {
   if (l.kind === 'ride')
-    return t(l.agency === '' ? 'legs.rideNoAgency' : 'legs.ride', {
+    return t(l.agency === '' && l.agencyHe === '' ? 'legs.rideNoAgency' : 'legs.ride', {
       line: lineLabel(l),
-      agency: isolate(l.agency),
+      agency: isolate(getLang() === 'he' ? l.agencyHe : l.agency),
       from: stopLabel(l.from),
       dep: clock(l.departure),
       to: stopLabel(l.to),
@@ -55,7 +60,7 @@ export function legLines(legs: readonly SearchLeg[]): string[] {
 export function hikeLine(h: SearchHit): string {
   return t('legs.hike', {
     km: km(h.trailM),
-    m: Math.round(h.climbM),
+    m: num(Math.round(h.climbM)),
     d: duration(h.trailMinutes),
     from: clock(h.trailStart),
     to: clock(h.trailStart + h.trailMinutes),

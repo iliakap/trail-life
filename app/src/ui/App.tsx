@@ -1,22 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Manifest } from '@trail-transit/shared';
 import { fetchManifest } from '../loader/engine.ts';
-import { t } from '../i18n.ts';
+import { setLang, t, useLang } from '../i18n.ts';
 import type {
   ErrorKind,
   LoadProgress,
   LoadSummary,
+  SearchHit,
   SearchParams,
   SearchResult,
   WorkerErrorInfo,
 } from '../protocol.ts';
+import { useUpdateReady, whenControlled } from '../pwa.ts';
 import { createDataClient, isCancelled, WorkerError, type DataClient } from '../worker/client.ts';
+import { About } from './About.tsx';
+import { Detail } from './Detail.tsx';
 import { Footer } from './Footer.tsx';
 import { clock, parseClock } from './format.ts';
 import { LoadStatus, type LoadState } from './LoadStatus.tsx';
 import { Results } from './Results.tsx';
 import { DEFAULT_FORM, SearchForm, type FormValues, type Origin } from './SearchForm.tsx';
 import { Summary } from './Summary.tsx';
+import { useOnline } from './useOnline.ts';
 
 /** `data/manifest.json` next to the page (dev: served from the data folder, see vite.config.ts). */
 const MANIFEST_URL = new URL('data/manifest.json', document.baseURI).href;
@@ -53,10 +58,44 @@ type ManifestState =
 type SearchState =
   | { status: 'idle' }
   | { status: 'running' }
-  | { status: 'done'; result: SearchResult }
+  | { status: 'done'; result: SearchResult; origin: [lat: number, lon: number] }
   | { status: 'error'; error: WorkerErrorInfo };
 
+const HASH = /^#hike=(\d+)$/;
+
+/** The section the URL hash asks for (`#hike=<section>`), if any. */
+function hashSection(): number | undefined {
+  const m = HASH.exec(window.location.hash);
+  return m?.[1] === undefined ? undefined : Number(m[1]);
+}
+
+/** The result's hit for a section, and the best section of its trail with the other options. */
+function findHit(
+  result: SearchResult,
+  section: number,
+): { hit: SearchHit; family: SearchHit[] } | undefined {
+  for (const top of result.hits) {
+    const family = [top, ...top.otherOptions];
+    const hit = family.find((h) => h.section === section);
+    if (hit) return { hit, family };
+  }
+  return undefined;
+}
+
+/** Drop a `#hike=` hash (a stale one from a reload, or one from before a new search). */
+function clearHash(): void {
+  if (hashSection() !== undefined)
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+}
+
 export function App() {
+  const lang = useLang();
+  const online = useOnline();
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const updateReady = useUpdateReady();
+  // After a hash error the manifest is refetched fresh and the load retried once.
+  const hashRetried = useRef(false);
+  const freshManifest = useRef(false);
   const [attempt, setAttempt] = useState(0);
   const [mstate, setMstate] = useState<ManifestState>({ status: 'loading' });
   const [client, setClient] = useState<DataClient>();
@@ -66,15 +105,61 @@ export function App() {
   const [origin, setOrigin] = useState<Origin>();
   const [search, setSearch] = useState<SearchState>({ status: 'idle' });
   // Only the newest search's answer is shown, and only for the date chosen now.
+  const [openSection, setOpenSection] = useState<number | undefined>(undefined);
+  // True when this page itself pushed the hash, so "back" can go back in history.
+  const pushed = useRef(false);
+  const listScroll = useRef(0);
   const searchSeq = useRef(0);
   const shownDate = useRef('');
+
+  // The browser's back and forward buttons change the hash; the detail view follows it.
+  useEffect(() => {
+    const onHash = () => {
+      setOpenSection(hashSection());
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+    };
+  }, []);
+  // A hash left from an earlier visit opens nothing: the detail view needs a result, and only a
+  // click (or back/forward within this page) may open it.
+  useEffect(() => {
+    clearHash();
+  }, []);
+  const openDetail = useCallback((section: number) => {
+    listScroll.current = window.scrollY;
+    pushed.current = true;
+    window.location.hash = `hike=${String(section)}`;
+  }, []);
+  const switchDetail = useCallback((section: number) => {
+    // Another stretch of the same trail replaces the view: "back" still returns to the list.
+    window.history.replaceState(null, '', `#hike=${String(section)}`);
+    setOpenSection(section);
+    window.scrollTo(0, 0);
+  }, []);
+  const closeDetail = useCallback(() => {
+    if (pushed.current) {
+      pushed.current = false;
+      window.history.back();
+    } else {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      setOpenSection(undefined);
+    }
+  }, []);
 
   // 1. The manifest, on the main thread; then start the worker.
   useEffect(() => {
     let cancelled = false;
     let created: DataClient | undefined;
     setMstate({ status: 'loading' });
-    fetchManifest(MANIFEST_URL)
+    // First visit: let the service worker take control first, so the data gets cached.
+    whenControlled()
+      .then(() => {
+        const fresh = freshManifest.current;
+        freshManifest.current = false;
+        return fetchManifest(MANIFEST_URL, fetch, fresh);
+      })
       .then((manifest) => {
         if (cancelled) return;
         created = createDataClient(MANIFEST_URL, manifest);
@@ -109,10 +194,20 @@ export function App() {
         setLoad({ status: 'loading', progress: [...progress.values()] });
       })
       .then((summary: LoadSummary) => {
+        hashRetried.current = false;
         if (!cancelled) setLoad({ status: 'loaded', summary });
       })
       .catch((e: unknown) => {
-        if (!cancelled && !isCancelled(e)) setLoad({ status: 'error', error: toError(e) });
+        if (cancelled || isCancelled(e)) return;
+        const error = toError(e);
+        if (error.kind === 'hash' && !hashRetried.current) {
+          // The manifest is older than the files: fetch it fresh and try once more.
+          hashRetried.current = true;
+          freshManifest.current = true;
+          setAttempt((n) => n + 1);
+          return;
+        }
+        setLoad({ status: 'error', error });
       });
     return () => {
       cancelled = true;
@@ -131,6 +226,8 @@ export function App() {
 
   const runSearch = () => {
     if (!client || !origin || departure === undefined) return;
+    clearHash();
+    setOpenSection(undefined);
     const nowAtSearch = date === today() ? nowMinutes() : -1;
     const params: SearchParams = {
       date,
@@ -146,7 +243,7 @@ export function App() {
       .search(params)
       .then((result) => {
         if (seq !== searchSeq.current || result.date !== shownDate.current) return;
-        setSearch({ status: 'done', result });
+        setSearch({ status: 'done', result, origin: [params.origin.lat, params.origin.lon] });
         if (import.meta.env.DEV)
           Object.assign(window, { __trailTransitSearch: { params, result } });
       })
@@ -157,59 +254,140 @@ export function App() {
   };
 
   const manifest = mstate.status === 'ready' ? mstate.manifest : undefined;
+  const shown =
+    search.status === 'done' && search.result.date === date && openSection !== undefined
+      ? findHit(search.result, openSection)
+      : undefined;
+  const detailOpen = client !== undefined && shown !== undefined && search.status === 'done';
+  // Show the detail from its top, and the list where it was left.
+  useEffect(() => {
+    if (detailOpen) window.scrollTo(0, 0);
+    else window.scrollTo(0, listScroll.current);
+  }, [detailOpen]);
   return (
     <div className="app">
       <header className="header">
-        <h1>{t('app.title')}</h1>
+        <div className="header-top">
+          <h1>{t('app.title')}</h1>
+          <div className="header-actions">
+            {!online && (
+              <span className="badge offline" role="status" title={t('offline.title')}>
+                {t('offline.badge')}
+              </span>
+            )}
+            <button
+              type="button"
+              className="small"
+              name="lang"
+              lang={lang === 'he' ? 'en' : 'he'}
+              aria-label={t('lang.switchLabel')}
+              onClick={() => {
+                setLang(lang === 'he' ? 'en' : 'he');
+              }}
+            >
+              {t('lang.switchTo')}
+            </button>
+            <button
+              type="button"
+              className="small"
+              name="about"
+              onClick={() => {
+                setAboutOpen(true);
+              }}
+            >
+              {t('about.open')}
+            </button>
+          </div>
+        </div>
         <p>{t('app.tagline')}</p>
       </header>
-      <main className="main">
-        {manifest && (
-          <SearchForm
-            manifest={manifest}
-            date={date}
-            onDate={(d) => {
-              // Only the manifest's days (the select offers nothing else).
-              if (manifest.days.some((x) => x.date === d)) setDate(d);
+      {updateReady && (
+        <div className="update-notice" role="status" data-testid="update-notice">
+          <span>{t('update.notice')}</span>
+          <button
+            type="button"
+            className="small"
+            onClick={() => {
+              window.location.reload();
             }}
-            values={form}
-            onValues={setForm}
-            origin={origin}
-            onOrigin={setOrigin}
-            canSearch={canSearch}
-            searching={search.status === 'running'}
-            onSearch={runSearch}
+          >
+            {t('update.reload')}
+          </button>
+        </div>
+      )}
+      <main className="main">
+        {detailOpen && (
+          <Detail
+            client={client}
+            hit={shown.hit}
+            family={shown.family}
+            origin={search.origin}
+            date={search.result.date}
+            onBack={closeDetail}
+            onSwitch={switchDetail}
           />
         )}
-        <LoadStatus
-          manifest={mstate}
-          load={load}
-          date={date}
-          onRetry={() => {
-            setAttempt((n) => n + 1);
-          }}
-        />
-        {search.status === 'error' && (
-          <p className="box error" role="alert">
-            {t('error.search', { message: search.error.message })}
-          </p>
-        )}
-        {departurePast && (
-          <p className="box hint" role="status" data-testid="departure-past">
-            {t('form.departurePast', { time: form.departure, now: clock(now) })}
-          </p>
-        )}
-        {search.status === 'done' && search.result.date === date && (
-          <Results result={search.result} />
-        )}
-        {load.status === 'loaded' && (
-          <details>
-            <summary>{t('summary.title')}</summary>
-            <Summary summary={load.summary} />
-          </details>
-        )}
+        <div className="main-list" hidden={detailOpen}>
+          {manifest && (
+            <SearchForm
+              manifest={manifest}
+              date={date}
+              onDate={(d) => {
+                // Only the manifest's days (the select offers nothing else).
+                if (manifest.days.some((x) => x.date === d)) setDate(d);
+              }}
+              values={form}
+              onValues={setForm}
+              origin={origin}
+              onOrigin={setOrigin}
+              canSearch={canSearch}
+              searching={search.status === 'running'}
+              onSearch={runSearch}
+            />
+          )}
+          <LoadStatus
+            manifest={mstate}
+            load={load}
+            date={date}
+            online={online}
+            onRetry={() => {
+              setAttempt((n) => n + 1);
+            }}
+          />
+          {search.status === 'error' && (
+            <p className="box error" role="alert">
+              {t('error.search', { message: search.error.message })}
+            </p>
+          )}
+          {departurePast && (
+            <p className="box hint" role="status" data-testid="departure-past">
+              {t('form.departurePast', { time: form.departure, now: clock(now) })}
+            </p>
+          )}
+          {search.status === 'done' && search.result.date === date && (
+            <Results result={search.result} onOpen={openDetail} />
+          )}
+          {load.status === 'loaded' && (
+            <details>
+              <summary>{t('summary.title')}</summary>
+              <Summary summary={load.summary} />
+            </details>
+          )}
+        </div>
       </main>
-      <Footer manifest={manifest} />
+      <Footer
+        manifest={manifest}
+        onAbout={() => {
+          setAboutOpen(true);
+        }}
+      />
+      <About
+        open={aboutOpen}
+        manifest={manifest}
+        onClose={() => {
+          setAboutOpen(false);
+        }}
+      />
     </div>
   );
 }

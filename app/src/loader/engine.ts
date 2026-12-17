@@ -30,8 +30,11 @@ import type {
   LoadSummary,
   SearchParams,
   SearchResult,
+  SectionGeometry,
   WorkerErrorInfo,
 } from '../protocol.ts';
+import { sectionGeometry } from './geometry.ts';
+import { dataFileUrl } from './urls.ts';
 
 /** An error with a kind the UI can explain. */
 export class LoadError extends Error {
@@ -61,14 +64,22 @@ export type EngineOptions = {
 
 export type ProgressFn = (p: LoadProgress) => void;
 
-/** Fetch and parse manifest.json (main thread). Checks the manifest version. */
+/**
+ * Fetch and parse manifest.json (main thread). Checks the manifest version. `fresh` bypasses
+ * every cache (the browser's and the service worker's stale answer): used after a hash error,
+ * which means the manifest in hand is older than the files on the server.
+ */
 export async function fetchManifest(
   manifestUrl: string,
   fetchFn: typeof fetch = fetch,
+  fresh = false,
 ): Promise<Manifest> {
   let bytes: Uint8Array;
   try {
-    const res = await fetchFn(manifestUrl, { cache: 'no-cache' });
+    // The query is ignored by the server and passed through by the service worker; it keeps
+    // any intermediate cache from answering.
+    const url = fresh ? `${manifestUrl}?fresh=${String(Date.now())}` : manifestUrl;
+    const res = await fetchFn(url, { cache: fresh ? 'no-store' : 'no-cache' });
     if (!res.ok) throw new LoadError('network', `${manifestUrl}: HTTP ${String(res.status)}`);
     bytes = new Uint8Array(await res.arrayBuffer());
   } catch (e) {
@@ -114,7 +125,7 @@ export class DataEngine {
     onProgress: ProgressFn,
     counter: { bytes: number },
   ): Promise<Uint8Array> {
-    const url = new URL(file.path, this.#opts.manifestUrl).href;
+    const url = dataFileUrl(this.#opts.manifestUrl, file);
     const report = (loaded: number, done: boolean) => {
       onProgress({ stage, loaded, total: file.bytes, done });
     };
@@ -259,6 +270,12 @@ export class DataEngine {
     const { meta, index } = this.state;
     if (!this.#prepared) throw new LoadError('unknown', 'No trails loaded');
     return searchHikes({ meta, index, trails: this.#prepared }, params);
+  }
+
+  /** The map geometry of a section and some stops' coordinates (detail view). Read-only. */
+  sectionGeometry(section: number, stops: readonly number[]): SectionGeometry {
+    if (!this.#meta || !this.#trails) throw new LoadError('unknown', 'No trails loaded');
+    return sectionGeometry(this.#trails, this.#meta, section, stops);
   }
 }
 
