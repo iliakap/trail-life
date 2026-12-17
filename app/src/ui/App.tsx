@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Manifest, Stretch } from '@trail-transit/shared';
 import { fetchManifest } from '../loader/engine.ts';
 import { setLang, t, useLang } from '../i18n.ts';
@@ -14,6 +14,22 @@ import type {
 import { useUpdateReady, whenControlled } from '../pwa.ts';
 import { createDataClient, isCancelled, WorkerError, type DataClient } from '../worker/client.ts';
 import { About } from './About.tsx';
+import { Browse } from './Browse.tsx';
+import {
+  areaFor,
+  createHoverChannel,
+  ISRAEL,
+  readBrowseHistory,
+  regionById,
+  sameArea,
+  sameView,
+  withBrowseHistory,
+  type Bounds,
+  type BrowseHistory,
+  type MapView,
+  type RegionId,
+} from './browse.ts';
+import type { MapCommand } from './BrowseMap.tsx';
 import { Detail } from './Detail.tsx';
 import { Favourites, type FavouriteNote } from './Favourites.tsx';
 import { Footer } from './Footer.tsx';
@@ -22,9 +38,11 @@ import { LoadStatus, type LoadState } from './LoadStatus.tsx';
 import {
   loadFavourites,
   loadHome,
+  loadMapCollapsed,
   loadPace,
   saveFavourites,
   saveHome,
+  saveMapCollapsed,
   savePace,
   toggleFavourite,
   type Favourite,
@@ -74,17 +92,36 @@ type ManifestState =
   | { status: 'error'; error: WorkerErrorInfo }
   | { status: 'ready'; manifest: Manifest };
 
+/** A search's answer with what was asked. */
+type Answer = { result: SearchResult; origin: [lat: number, lon: number]; params: SearchParams };
+
 type SearchState =
   | { status: 'idle' }
-  | { status: 'running' }
-  | { status: 'done'; result: SearchResult; origin: [lat: number, lon: number] }
+  /** `prev`: the answer still shown (dimmed) while the search for a new map area runs. */
+  | { status: 'running'; prev?: Answer }
+  | ({ status: 'done' } & Answer)
   | { status: 'error'; error: WorkerErrorInfo };
 
 const HASH = /^#hike=(\d+)$/;
 
+const WIDE_QUERY = '(min-width: 900px)';
+
 /** True when the list and the detail view sit side by side (app.css, the wide layout). */
 function twoPane(): boolean {
-  return window.matchMedia('(min-width: 900px)').matches;
+  return window.matchMedia(WIDE_QUERY).matches;
+}
+
+function onWideChange(fn: () => void): () => void {
+  const mq = window.matchMedia(WIDE_QUERY);
+  mq.addEventListener('change', fn);
+  return () => {
+    mq.removeEventListener('change', fn);
+  };
+}
+
+/** twoPane(), re-rendering when the window crosses the breakpoint. */
+function useWide(): boolean {
+  return useSyncExternalStore(onWideChange, twoPane);
 }
 
 /** The identifying part of a favourite, which is what the search is given. */
@@ -121,10 +158,17 @@ function findHit(
   return f?.section === section ? { hit: f, family: [f] } : undefined;
 }
 
-/** Drop a `#hike=` hash (a stale one from a reload, or one from before a new search). */
+/**
+ * Drop a `#hike=` hash (a stale one from a reload, or one from before a new search). The entry's
+ * state (the browse map's place) stays.
+ */
 function clearHash(): void {
   if (hashSection() !== undefined)
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    window.history.replaceState(
+      window.history.state,
+      '',
+      window.location.pathname + window.location.search,
+    );
 }
 
 export function App() {
@@ -157,8 +201,26 @@ export function App() {
   // True when this page itself pushed the hash, so "back" can go back in history.
   const pushed = useRef(false);
   const listScroll = useRef(0);
+  // Only the newest search's answer is shown (a stale one, e.g. for an earlier map area, is
+  // dropped by its number).
   const searchSeq = useRef(0);
   const shownDate = useRef('');
+  // The browse map: where it looks (kept here, so it reopens there), the area searched (from the
+  // map's visible box; undefined is the whole country), the region chip that set it, moves asked
+  // of it, and the pin tapped. The refs hold the latest values for history and handlers.
+  const wide = useWide();
+  const [mapCollapsed, setMapCollapsedState] = useState(() => loadMapCollapsed());
+  const [area, setAreaState] = useState<Bounds | undefined>();
+  const [region, setRegionState] = useState<RegionId | undefined>();
+  const [command, setCommand] = useState<MapCommand>();
+  const [pinned, setPinned] = useState<number | undefined>();
+  const [hover] = useState(createHoverChannel);
+  const areaNow = useRef<Bounds | undefined>(undefined);
+  const regionNow = useRef<RegionId | undefined>(undefined);
+  const viewNow = useRef<MapView | undefined>(undefined);
+  const commandSeq = useRef(0);
+  const mapReady = useRef(false);
+  const lastParams = useRef<SearchParams | undefined>(undefined);
 
   // The browser's back and forward buttons change the hash; the detail view follows it.
   useEffect(() => {
@@ -171,9 +233,12 @@ export function App() {
     };
   }, []);
   // A hash left from an earlier visit opens nothing: the detail view needs a result, and only a
-  // click (or back/forward within this page) may open it.
+  // click (or back/forward within this page) may open it. The map's place isn't kept across a
+  // reload either.
   useEffect(() => {
     clearHash();
+    if (readBrowseHistory(window.history.state))
+      window.history.replaceState(withBrowseHistory(window.history.state, undefined), '');
   }, []);
   const openDetail = useCallback((section: number) => {
     listScroll.current = window.scrollY;
@@ -192,7 +257,11 @@ export function App() {
       pushed.current = false;
       window.history.back();
     } else {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      window.history.replaceState(
+        window.history.state,
+        '',
+        window.location.pathname + window.location.search,
+      );
       setOpenSection(undefined);
     }
   }, []);
@@ -236,6 +305,7 @@ export function App() {
     searchSeq.current++;
     shownDate.current = date;
     setSearch({ status: 'idle' });
+    setPinned(undefined);
     client
       .load(date, (p) => {
         if (cancelled) return;
@@ -299,9 +369,57 @@ export function App() {
   }, [favourites]);
 
   /**
+   * Run `params`; with `fav`, open the favourite's section when found (or say it isn't
+   * reachable). `quiet` (a new map area): the form stays as it is and the old answer stays
+   * shown, dimmed, until the new one arrives.
+   */
+  const start = (params: SearchParams, fav: Favourite | undefined, quiet: boolean) => {
+    if (!client) return;
+    const seq = ++searchSeq.current;
+    lastParams.current = params;
+    if (!quiet) {
+      setEditing(false);
+      setPinned(undefined);
+    }
+    setSearch((s) => {
+      const prev = !quiet
+        ? undefined
+        : s.status === 'done'
+          ? { result: s.result, origin: s.origin, params: s.params }
+          : s.status === 'running'
+            ? s.prev
+            : undefined;
+      return prev ? { status: 'running', prev } : { status: 'running' };
+    });
+    client
+      .search(params)
+      .then((result) => {
+        if (seq !== searchSeq.current || result.date !== shownDate.current) return;
+        setSearch({
+          status: 'done',
+          result,
+          origin: [params.origin.lat, params.origin.lon],
+          params,
+        });
+        if (import.meta.env.DEV)
+          Object.assign(window, { __trailTransitSearch: { params, result } });
+        if (fav) {
+          if (result.focusHit) {
+            setFavNote(undefined);
+            openDetail(result.focusHit.section);
+          } else setFavNote({ key: fav.key, kind: 'unreachable' });
+        }
+      })
+      .catch((e: unknown) => {
+        if (seq !== searchSeq.current || isCancelled(e)) return;
+        setSearch({ status: 'error', error: toError(e) });
+      });
+  };
+
+  /**
    * Search; with `fav`, also look that favourite's stretch up (the worker scans its trail's
    * sections directly) and open the best feasible section covering it, or say it isn't
-   * reachable with these settings.
+   * reachable with these settings. The map's area, if any, applies.
    */
   const runSearch = (fav?: Favourite) => {
     if (!client || !origin || departure === undefined) return;
@@ -318,29 +436,110 @@ export function App() {
       ...(form.pace === 1 ? {} : { speedFactor: form.pace }),
       ...(fav ? { focus: stretchOf(fav) } : {}),
       ...(form.homeBy === null ? {} : { homeBy: form.homeBy }),
+      ...(areaNow.current ? { area: areaNow.current } : {}),
     };
-    const seq = ++searchSeq.current;
-    setEditing(false);
-    setSearch({ status: 'running' });
-    client
-      .search(params)
-      .then((result) => {
-        if (seq !== searchSeq.current || result.date !== shownDate.current) return;
-        setSearch({ status: 'done', result, origin: [params.origin.lat, params.origin.lon] });
-        if (import.meta.env.DEV)
-          Object.assign(window, { __trailTransitSearch: { params, result } });
-        if (fav) {
-          if (result.focusHit) {
-            setFavNote(undefined);
-            openDetail(result.focusHit.section);
-          } else setFavNote({ key: fav.key, kind: 'unreachable' });
-        }
-      })
-      .catch((e: unknown) => {
-        if (seq !== searchSeq.current || isCancelled(e)) return;
-        setSearch({ status: 'error', error: toError(e) });
-      });
+    start(params, fav, false);
   };
+
+  /** The last search again, for another map area (undefined: the whole country). */
+  const searchArea = (a: Bounds | undefined) => {
+    const prev = lastParams.current;
+    if (!prev || prev.date !== shownDate.current) return;
+    const params: SearchParams = { ...prev };
+    delete params.focus;
+    delete params.area;
+    if (a) params.area = a;
+    start(params, undefined, true);
+  };
+
+  /** Remember the map's place and area in the list's history entry (not a detail's). */
+  const writeHistory = () => {
+    const view = viewNow.current;
+    if (!view || hashSection() !== undefined) return;
+    const b: BrowseHistory = { view };
+    if (areaNow.current) b.area = areaNow.current;
+    if (regionNow.current) b.region = regionNow.current;
+    window.history.replaceState(withBrowseHistory(window.history.state, b), '');
+  };
+  const setArea = (a: Bounds | undefined) => {
+    areaNow.current = a;
+    setAreaState(a);
+  };
+  const setRegion = (r: RegionId | undefined) => {
+    regionNow.current = r;
+    setRegionState(r);
+  };
+  const setMapCollapsed = (c: boolean) => {
+    setMapCollapsedState(c);
+    saveMapCollapsed(c);
+  };
+
+  /** The map settled on a new visible box: moved by hand, or fitted to a region chip. */
+  const onMapArea = (visible: Bounds, byRegion: boolean) => {
+    const a = areaFor(visible);
+    if (!byRegion || a === undefined) setRegion(undefined);
+    if (!sameArea(a, areaNow.current)) {
+      setArea(a);
+      searchArea(a);
+    }
+    writeHistory();
+  };
+  const onMapView = (view: MapView) => {
+    viewNow.current = view;
+    writeHistory();
+  };
+  /** A region chip, or "All Israel" / "Show all" (undefined). */
+  const pickRegion = (id: RegionId | undefined) => {
+    setPinned(undefined);
+    const target = regionById(id)?.bounds ?? ISRAEL;
+    setRegion(id);
+    if (mapReady.current) {
+      // The search follows when the map has moved there (onMapArea).
+      setCommand({ seq: ++commandSeq.current, kind: 'fit', bounds: target });
+      return;
+    }
+    // No map (hidden, or no WebGL): search the region's own box; the map reopens on it.
+    viewNow.current = undefined;
+    const a = id === undefined ? undefined : areaFor(target);
+    if (!sameArea(a, areaNow.current)) {
+      setArea(a);
+      searchArea(a);
+    }
+  };
+  const tapPin = (section: number | undefined) => {
+    setPinned(section);
+    // Side by side, bring its card into view. Stacked, the list is below the map: scrolling the
+    // page would take the map (and the pin's card on it) away from under the finger.
+    if (section === undefined || !twoPane()) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document
+      .querySelector(`.hit[data-section="${String(section)}"]`)
+      ?.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  };
+  /** Back or forward to the list's entry: put the map, and its area, back where they were. */
+  const restoreBrowse = (b: BrowseHistory | undefined) => {
+    if (!b) return;
+    if (!sameView(b.view, viewNow.current)) {
+      viewNow.current = b.view;
+      if (mapReady.current) setCommand({ seq: ++commandSeq.current, kind: 'jump', view: b.view });
+    }
+    setRegion(b.region);
+    if (!sameArea(b.area, areaNow.current)) {
+      setArea(b.area);
+      searchArea(b.area);
+    }
+  };
+  const restoreNow = useRef(restoreBrowse);
+  restoreNow.current = restoreBrowse;
+  useEffect(() => {
+    const onPop = () => {
+      restoreNow.current(readBrowseHistory(window.history.state));
+    };
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+    };
+  }, []);
 
   /** A favourite was tapped: is its trail still in the data, then search and jump to it. */
   const openFavourite = (fav: Favourite) => {
@@ -375,6 +574,37 @@ export function App() {
   }, [detailOpen]);
   const searched = search.status === 'done' && search.result.date === date;
   const collapsed = (searched || search.status === 'running') && !editing;
+  // The answer on screen: the newest, or while a new map area is searched, the one before.
+  const answer =
+    search.status === 'done' ? search : search.status === 'running' ? search.prev : undefined;
+  const shownAnswer = answer?.result.date === date ? answer : undefined;
+  // The browse map appears once a search has run, beside the list (wide) or above it.
+  const browse =
+    search.status === 'idle' ? null : (
+      <Browse
+        wide={wide}
+        hidden={wide && detailOpen}
+        collapsed={mapCollapsed}
+        onCollapse={setMapCollapsed}
+        hits={shownAnswer?.result.hits ?? []}
+        count={search.status === 'done' ? search.result.feasibleTrails : undefined}
+        area={area}
+        region={region}
+        onRegion={pickRegion}
+        origin={shownAnswer?.origin ?? (origin ? [origin.lat, origin.lon] : undefined)}
+        pinned={pinned}
+        onPin={tapPin}
+        onOpen={openDetail}
+        hover={hover}
+        initialView={viewNow.current}
+        command={command}
+        onView={onMapView}
+        onArea={onMapArea}
+        onReady={(ready) => {
+          mapReady.current = ready;
+        }}
+      />
+    );
   return (
     <div className="app">
       <header className="header">
@@ -479,11 +709,18 @@ export function App() {
               <span>{t('form.departurePast', { time: form.departure, now: clock(now) })}</span>
             </p>
           )}
-          {search.status === 'running' && <ResultsLoading />}
-          {searched && (
+          {!wide && browse}
+          {search.status === 'running' && !search.prev && <ResultsLoading />}
+          {shownAnswer && (
             <Results
-              result={search.result}
+              result={shownAnswer.result}
               openSection={detailOpen ? openSection : undefined}
+              pinned={pinned}
+              areaTransport={
+                shownAnswer.params.area ? shownAnswer.params.maxTransportMinutes : undefined
+              }
+              stale={search.status === 'running'}
+              hover={hover}
               client={client}
               favourites={favourites}
               onOpen={openDetail}
@@ -529,11 +766,14 @@ export function App() {
               onSwitch={switchDetail}
             />
           ) : (
-            <div className="pane-empty" aria-hidden="true">
-              <Icon name="hike" />
-              <p>{t(searched ? 'pane.empty' : 'pane.start')}</p>
-            </div>
+            !(wide && browse) && (
+              <div className="pane-empty" aria-hidden="true">
+                <Icon name="hike" />
+                <p>{t('pane.start')}</p>
+              </div>
+            )
           )}
+          {wide && browse}
         </div>
       </main>
       <Footer

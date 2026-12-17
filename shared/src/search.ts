@@ -127,6 +127,11 @@ export type SearchParams = {
    * trail's otherOptions. See FOCUS_MIN_OVERLAP.
    */
   focus?: Stretch;
+  /**
+   * Only sections whose start trailhead (SearchHit.startLat/startLon) is inside this box, degrees.
+   * The relaxations respect it too. Default: anywhere.
+   */
+  area?: { south: number; west: number; north: number; east: number };
 };
 
 /**
@@ -338,6 +343,9 @@ export type SearchHit = {
   endAlongM: number;
   pieceLat: number;
   pieceLon: number;
+  /** The section's start trailhead (its first point), degrees: the browse map's pin. */
+  startLat: number;
+  startLon: number;
   /** Trail length and climb of the section, meters. */
   trailM: number;
   climbM: number;
@@ -1745,6 +1753,8 @@ function buildHit(x: HitInput): SearchHit {
     endAlongM: stretch.endAlongM,
     pieceLat: stretch.pieceLat,
     pieceLon: stretch.pieceLon,
+    startLat: piece.points.lat[prep.trails.accessPoints[section.from]!.point]!,
+    startLon: piece.points.lon[prep.trails.accessPoints[section.from]!.point]!,
     trailM: section.trailM,
     climbM: section.climbM,
     trailMinutes,

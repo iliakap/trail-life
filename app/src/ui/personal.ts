@@ -93,6 +93,23 @@ export function saveHome(home: Home | undefined, store: Store | undefined = brow
 }
 
 // ---------------------------------------------------------------------------------------------
+// Browse map (narrow screens): hidden or shown above the list
+
+export const MAP_COLLAPSED_KEY = 'trail-transit.mapCollapsed';
+
+/** True when the person hid the map strip; shown by default. */
+export function loadMapCollapsed(store: Store | undefined = browserStore()): boolean {
+  return read(store, MAP_COLLAPSED_KEY) === true;
+}
+
+export function saveMapCollapsed(
+  collapsed: boolean,
+  store: Store | undefined = browserStore(),
+): void {
+  write(store, MAP_COLLAPSED_KEY, collapsed ? true : undefined);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Favourites
 
 export const FAVOURITES_KEY = 'trail-transit.favourites';
