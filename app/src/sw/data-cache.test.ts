@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dataFileUrl } from '../loader/urls.ts';
-import { manifestDataUrls, staleUrls } from './data-cache.ts';
+import { manifestDataUrls, matchesRequestedVersion, staleUrls } from './data-cache.ts';
 
 const MANIFEST_URL = 'https://x.test/trail-life/data/manifest.json';
 const file = (path: string, sha: string) => ({
@@ -47,5 +47,20 @@ describe('staleUrls', () => {
     const oldMeta = 'https://x.test/trail-life/data/meta.json.gz?v=2222222222222222';
     const kept = dataFileUrl(MANIFEST_URL, day1.file);
     expect(staleUrls([oldDay, oldMeta, kept], valid)).toEqual([oldDay, oldMeta]);
+  });
+});
+
+describe('matchesRequestedVersion', () => {
+  const bytes = new TextEncoder().encode('hello');
+  // sha256("hello") = 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+  it('accepts the bytes the ?v= names', async () => {
+    const url = 'https://x.test/data/a.bin.gz?v=2cf24dba5fb0a30e';
+    expect(await matchesRequestedVersion(url, bytes)).toBe(true);
+  });
+
+  it('rejects other bytes under that URL (a stale manifest, new file) and URLs without ?v=', async () => {
+    const url = 'https://x.test/data/a.bin.gz?v=2cf24dba5fb0a30e';
+    expect(await matchesRequestedVersion(url, new TextEncoder().encode('newer'))).toBe(false);
+    expect(await matchesRequestedVersion('https://x.test/data/a.bin.gz', bytes)).toBe(false);
   });
 });

@@ -64,14 +64,22 @@ export type EngineOptions = {
 
 export type ProgressFn = (p: LoadProgress) => void;
 
-/** Fetch and parse manifest.json (main thread). Checks the manifest version. */
+/**
+ * Fetch and parse manifest.json (main thread). Checks the manifest version. `fresh` bypasses
+ * every cache (the browser's and the service worker's stale answer): used after a hash error,
+ * which means the manifest in hand is older than the files on the server.
+ */
 export async function fetchManifest(
   manifestUrl: string,
   fetchFn: typeof fetch = fetch,
+  fresh = false,
 ): Promise<Manifest> {
   let bytes: Uint8Array;
   try {
-    const res = await fetchFn(manifestUrl, { cache: 'no-cache' });
+    // The query is ignored by the server and passed through by the service worker; it keeps
+    // any intermediate cache from answering.
+    const url = fresh ? `${manifestUrl}?fresh=${String(Date.now())}` : manifestUrl;
+    const res = await fetchFn(url, { cache: fresh ? 'no-store' : 'no-cache' });
     if (!res.ok) throw new LoadError('network', `${manifestUrl}: HTTP ${String(res.status)}`);
     bytes = new Uint8Array(await res.arrayBuffer());
   } catch (e) {

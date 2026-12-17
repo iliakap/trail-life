@@ -8,7 +8,7 @@
 //    `<file>?v=<sha256>` (loader/urls.ts), so a new build is a new URL and an old entry is never
 //    served for it. Only files the app asked for are stored (a day the user opened), and a fresh
 //    manifest evicts entries it no longer names (older builds, days that dropped out);
-//  - OpenTopoMap tiles: cache-first with a cap of 300 tiles and 7 days. Not precached.
+//  - OpenTopoMap tiles (status 200 only): cache-first with a cap of 300 tiles and 7 days. Not precached.
 import { clientsClaim, type WorkboxPlugin } from 'workbox-core';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 import { ExpirationPlugin } from 'workbox-expiration';
@@ -19,7 +19,7 @@ import {
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { CacheFirst } from 'workbox-strategies';
-import { manifestDataUrls, staleUrls } from './data-cache.ts';
+import { manifestDataUrls, matchesRequestedVersion, staleUrls } from './data-cache.ts';
 
 declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: { url: string; revision: string | null }[];
@@ -107,13 +107,23 @@ registerRoute(
     ),
 );
 
-// Data files: cache-first by the exact URL (it carries the content hash).
+// Data files: cache-first by the exact URL (it carries the content hash). A fetched file is
+// stored only if its SHA-256 matches that hash, so a stale manifest (naming `?v=old`, answered
+// by the host with the new file) can't poison the cache: the mismatching response is passed on,
+// and the loader reports a hash error and refetches the manifest.
 registerRoute(
   ({ url }) => url.href.startsWith(dataBase) && url.href.split('?')[0] !== manifestUrl,
-  new CacheFirst({
-    cacheName: DATA_CACHE,
-    plugins: [asPlugin(new CacheableResponsePlugin({ statuses: [200] }))],
-  }),
+  async ({ request }) => {
+    const cache = await caches.open(DATA_CACHE);
+    const hit = await cache.match(request.url);
+    if (hit) return hit;
+    const res = await fetch(request);
+    if (res.status !== 200) return res;
+    const bytes = new Uint8Array(await res.clone().arrayBuffer());
+    if (await matchesRequestedVersion(request.url, bytes))
+      await cache.put(request.url, res.clone());
+    return res;
+  },
 );
 
 registerRoute(
@@ -121,7 +131,7 @@ registerRoute(
   new CacheFirst({
     cacheName: TILE_CACHE,
     plugins: [
-      asPlugin(new CacheableResponsePlugin({ statuses: [0, 200] })),
+      asPlugin(new CacheableResponsePlugin({ statuses: [200] })),
       asPlugin(
         new ExpirationPlugin({
           maxEntries: 300,

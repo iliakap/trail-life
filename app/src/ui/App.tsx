@@ -11,7 +11,7 @@ import type {
   SearchResult,
   WorkerErrorInfo,
 } from '../protocol.ts';
-import { whenControlled } from '../pwa.ts';
+import { useUpdateReady, whenControlled } from '../pwa.ts';
 import { createDataClient, isCancelled, WorkerError, type DataClient } from '../worker/client.ts';
 import { About } from './About.tsx';
 import { Detail } from './Detail.tsx';
@@ -92,6 +92,10 @@ export function App() {
   const lang = useLang();
   const online = useOnline();
   const [aboutOpen, setAboutOpen] = useState(false);
+  const updateReady = useUpdateReady();
+  // After a hash error the manifest is refetched fresh and the load retried once.
+  const hashRetried = useRef(false);
+  const freshManifest = useRef(false);
   const [attempt, setAttempt] = useState(0);
   const [mstate, setMstate] = useState<ManifestState>({ status: 'loading' });
   const [client, setClient] = useState<DataClient>();
@@ -151,7 +155,11 @@ export function App() {
     setMstate({ status: 'loading' });
     // First visit: let the service worker take control first, so the data gets cached.
     whenControlled()
-      .then(() => fetchManifest(MANIFEST_URL))
+      .then(() => {
+        const fresh = freshManifest.current;
+        freshManifest.current = false;
+        return fetchManifest(MANIFEST_URL, fetch, fresh);
+      })
       .then((manifest) => {
         if (cancelled) return;
         created = createDataClient(MANIFEST_URL, manifest);
@@ -186,10 +194,20 @@ export function App() {
         setLoad({ status: 'loading', progress: [...progress.values()] });
       })
       .then((summary: LoadSummary) => {
+        hashRetried.current = false;
         if (!cancelled) setLoad({ status: 'loaded', summary });
       })
       .catch((e: unknown) => {
-        if (!cancelled && !isCancelled(e)) setLoad({ status: 'error', error: toError(e) });
+        if (cancelled || isCancelled(e)) return;
+        const error = toError(e);
+        if (error.kind === 'hash' && !hashRetried.current) {
+          // The manifest is older than the files: fetch it fresh and try once more.
+          hashRetried.current = true;
+          freshManifest.current = true;
+          setAttempt((n) => n + 1);
+          return;
+        }
+        setLoad({ status: 'error', error });
       });
     return () => {
       cancelled = true;
@@ -283,6 +301,20 @@ export function App() {
         </div>
         <p>{t('app.tagline')}</p>
       </header>
+      {updateReady && (
+        <div className="update-notice" role="status" data-testid="update-notice">
+          <span>{t('update.notice')}</span>
+          <button
+            type="button"
+            className="small"
+            onClick={() => {
+              window.location.reload();
+            }}
+          >
+            {t('update.reload')}
+          </button>
+        </div>
+      )}
       <main className="main">
         {detailOpen && (
           <Detail

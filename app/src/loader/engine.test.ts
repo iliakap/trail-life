@@ -196,6 +196,20 @@ describe('DataEngine errors', () => {
 });
 
 describe('fetchManifest', () => {
+  it('fresh: bypasses caches with no-store and a cache-busting query', async () => {
+    const sample = await sampleDataset();
+    const seen: { url: string; cache: RequestCache | undefined }[] = [];
+    const fn = ((input: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(input), cache: init?.cache });
+      return Promise.resolve(new Response(encodeManifest(sample.manifest) as BodyInit));
+    }) as typeof fetch;
+    await fetchManifest(MANIFEST_URL, fn);
+    await fetchManifest(MANIFEST_URL, fn, true);
+    expect(seen[0]).toEqual({ url: MANIFEST_URL, cache: 'no-cache' });
+    expect(seen[1]?.cache).toBe('no-store');
+    expect(seen[1]?.url).toMatch(/manifest\.json\?fresh=\d+$/);
+  });
+
   it('parses a manifest', async () => {
     const sample = await sampleDataset();
     const net = fakeFetch(new Map([['manifest.json', encodeManifest(sample.manifest)]]));

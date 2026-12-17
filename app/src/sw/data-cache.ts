@@ -29,3 +29,21 @@ export function manifestDataUrls(manifestUrl: string, manifest: unknown): Set<st
 export function staleUrls(cached: readonly string[], valid: ReadonlySet<string>): string[] {
   return cached.filter((u) => !valid.has(u));
 }
+
+/** The version a data URL asks for: its `?v=` (first 16 hex of the sha256), or undefined. */
+export function requestedVersion(url: string): string | undefined {
+  return new URL(url).searchParams.get('v') ?? undefined;
+}
+
+/**
+ * True when `bytes` are the file the URL names: their SHA-256 starts with the URL's `?v=`.
+ * A stale manifest can name `?v=old` while the host (which ignores the query) serves the new
+ * file; such a response must not be cached under the old URL.
+ */
+export async function matchesRequestedVersion(url: string, bytes: Uint8Array): Promise<boolean> {
+  const v = requestedVersion(url);
+  if (v === undefined) return false;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
+  const hex = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+  return hex.startsWith(v);
+}
