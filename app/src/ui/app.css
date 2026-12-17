@@ -867,6 +867,13 @@ input[type='time']::-webkit-calendar-picker-indicator {
   box-shadow: var(--shadow-hover);
 }
 
+/* Its pin is under the pointer on the browse map. */
+.hit.pin-hovered:not(.selected) {
+  box-shadow:
+    0 0 0 2px var(--ink-3),
+    var(--shadow-hover);
+}
+
 .hit-card {
   padding: 14px;
   border-radius: var(--radius);
@@ -1954,6 +1961,243 @@ progress::-moz-progress-bar {
 .option-facts {
   font-size: var(--t-xs);
   color: var(--ink-2);
+}
+
+/* ---------- Browse map (results screen) ---------- */
+
+.browse {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.browse[hidden] {
+  display: none;
+}
+
+.browse-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+/* One row that scrolls sideways on a narrow screen; the padding keeps focus rings visible. */
+.region-chips {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-inline-size: 0;
+  margin: -3px;
+  padding: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+
+.region-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.region-chip {
+  flex: none;
+  min-block-size: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition:
+    background-color var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+
+.region-chip:hover {
+  border-color: #9ca3af;
+  color: var(--ink);
+}
+
+.region-chip[aria-pressed='true'] {
+  border-color: var(--green);
+  background: var(--green-bg);
+  color: var(--ink);
+}
+
+.browse-toggle {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  font-weight: 600;
+}
+
+.browse-toggle .icon {
+  inline-size: 17px;
+  block-size: 17px;
+}
+
+.browse-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  padding-inline: 4px;
+  font-size: var(--t-sm);
+  color: var(--ink-2);
+}
+
+.browse-status .num {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.browse-status button.link {
+  font-weight: 600;
+}
+
+.browse-stage {
+  position: relative;
+}
+
+.browse-map {
+  block-size: 40vh;
+  block-size: 40dvh;
+  min-block-size: 220px;
+}
+
+.browse-nomap {
+  padding: 12px;
+}
+
+/* The starting point: an ink dot ringed in white, so it reads apart from the white pins. */
+.map-origin {
+  inline-size: 16px;
+  block-size: 16px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 1px 3px rgb(17 24 39 / 0.35);
+}
+
+.browse-preview {
+  position: absolute;
+  /* Over the map's controls and credits while open. */
+  z-index: 3;
+  inset-block-end: 10px;
+  inset-inline: 10px;
+  max-inline-size: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 12px;
+}
+
+.browse-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.browse-preview-name {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: var(--t-base);
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.icon-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  margin: -6px -8px -6px 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-2);
+}
+
+[dir='rtl'] .icon-button {
+  margin: -6px 0 -6px -8px;
+}
+
+.icon-button:hover {
+  background: var(--page);
+  color: var(--ink);
+}
+
+.browse-preview-facts,
+.browse-preview-travel {
+  font-size: var(--t-md);
+  color: var(--ink-2);
+}
+
+.browse-preview-travel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.browse-preview-travel .icon {
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--teal);
+}
+
+.browse-preview-actions {
+  display: flex;
+  gap: 8px;
+  margin-block-start: 6px;
+}
+
+.browse-preview .button {
+  flex: 1;
+  min-block-size: 44px;
+  font-size: var(--t-base);
+}
+
+/* The answer for the previous area, while the new one is searched. */
+.results.stale {
+  opacity: 0.55;
+  transition: opacity var(--fast) var(--ease);
+}
+
+@media (min-width: 900px) {
+  /* Beside the list, the map fills the pane's height. */
+  /* The pane's height less its padding and the header, so the credits show before scrolling. */
+  .browse.wide {
+    block-size: calc(100dvh - 32px - 57px);
+    min-block-size: 420px;
+  }
+
+  .browse.wide .region-chips {
+    flex-wrap: wrap;
+  }
+
+  /* Top left, clear of the zoom buttons (the map is left-to-right in both languages). */
+  .browse.wide .browse-preview {
+    inset: 10px auto auto 10px;
+    inline-size: 320px;
+  }
+
+  .browse.wide .browse-stage {
+    flex: 1;
+    min-block-size: 0;
+  }
+
+  .browse.wide .browse-map {
+    block-size: 100%;
+  }
 }
 
 /* ---------- Footer ---------- */

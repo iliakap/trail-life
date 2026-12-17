@@ -159,6 +159,8 @@ The app downloads `manifest.json`, `meta`, `trails`, and only the timetable for 
 5. **Group, rank** (§6.4) and **flag** the results (margin under 60 minutes; Fridays).
 6. **Rebuild the journeys** only for the results that are shown. RAPTOR keeps a label for each number of rides, so the app can offer the option with fewer changes when it's only a few minutes slower.
 
+**Map area.** The results map's visible box is a filter (`SearchParams.area`): a section is kept only if its start access point is inside, before step 5 picks each trail's best section and its other options. So a long trail shows up wherever its sections start, as its best section there. The favourite lookup (`focus`) ignores the area; the empty state's suggestions count trails in it. Steps 1–4 don't depend on the area, so the search keeps them per loaded day and a rerun that changes only the area (or the result limit, or the focus) reuses them: on the country's data a full search takes about 200–300 ms in Node and an area rerun 1–6 ms (the first rerun with no results also works out the suggestions once, about 140 ms).
+
 Measured in Node on the spike data: forward **about 20 ms**, backward **about 20 ms**, checking all 27,400 sections **3 ms**.
 
 ### 6.2 RAPTOR details
@@ -268,7 +270,7 @@ Each step ends in a working state. "DoD" is the definition of done: the checks t
 | 3 Trail build            | Pieces, access points, sections, elevation and Naismith time. **Names:** the OSM name, otherwise a plain fallback `"<Colour> trail #<ref>"` marked as generated. **No** nature score, no name made from nearby features, no check against known hikes. |
 | 4 App shell              | Vite + React + the data loader + the Web Worker. English only. No installable app, no offline use. A one-line disclaimer.                                                                                                                              |
 | 5 Search                 | The form plus geolocation, then RAPTOR and checking every section, all in the worker. Map picking falls back to a city dropdown.                                                                                                                       |
-| 6 Results list           | Ranked by hiking time ÷ travel time, **one result per trail piece**, cards with times, distance, climb, lines and the "last bus" warning. Tapping a card expands the leg list as plain text. No map.                                                   |
+| 6 Results list           | Ranked by hiking time ÷ travel time, **one result per trail piece**, cards with times, distance, climb, lines and the "last bus" warning. Tapping a card expands the leg list as plain text. No map (the browse map came after, step 6).               |
 | 7 Detail view            | Not in the MVP. The expanded leg list stands in for it.                                                                                                                                                                                                |
 | 8 Deploy                 | Not in the MVP. It runs locally with `pnpm dev` on the laptop and is opened on the phone over the local network (`vite --host`). The data is built locally.                                                                                            |
 
@@ -419,6 +421,7 @@ Subagents can do the work. Each one starts cold, reads this document and the cod
 - Ranking and grouping (§6.4), and the one-with-fewer-changes option (§6.1 step 6).
 - Each result card: name (generated names marked), distance, climb, hiking time, leave time, last ride home, return time, the lines used, the nature share. A warning appears when the margin is under 60 minutes, labelled "before Shabbat" on Fridays.
 - Empty state with suggestions (leave earlier, allow more transport time, widen the hiking-time range).
+- A browse map once a search has run (`app/src/ui/Browse.tsx`, `BrowseMap.tsx`, logic in `browse.ts`): beside the list from 900 px (where no detail is open), else a collapsible strip above it (40% of the screen, shown by default, the choice kept in localStorage). A plain dot at each result's start trailhead (`SearchHit.startLat/startLon`) and a marker for the starting point; hovering a card highlights its pin, tapping a pin highlights the card and opens a small preview card with an Open button. It opens on the whole country. Moving it by hand (400 ms after it stops) or a region chip (seven presets plus All Israel) searches again with `SearchParams.area` = the visible box, or no area when the whole country is in view; the area stays through new searches, and the empty state and its suggestions respect it. A status line reads "N trails in this area · Show all". The map's place and area live in the list's history entry (`history.state.browse`), so Back from a detail restores them; they are not kept across a reload or put in the URL. An answer for a superseded request is dropped (App's search counter).
 
 **DoD**
 

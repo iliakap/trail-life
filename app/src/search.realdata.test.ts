@@ -52,7 +52,7 @@ const paramsFor = (date: string): SearchParams => ({
 });
 
 function withoutTimings(r: SearchResult): SearchResult {
-  const timings = { raptor: 0, choose: 0, sections: 0, results: 0, total: 0 };
+  const timings = { reused: false, raptor: 0, choose: 0, sections: 0, results: 0, total: 0 };
   return { ...r, elapsedMs: 0, timings };
 }
 
@@ -336,10 +336,32 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
     const runs: number[] = [];
     for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
-      searchHikes(context(weekday), params);
+      searchHikes(context(weekday), params, { reuse: false });
       runs.push(performance.now() - t0);
     }
     runs.sort((a, b) => a - b);
     expect(runs[2]).toBeLessThan(2000);
+  });
+
+  it('an area keeps the hikes starting in it, a long trail by its best section there', () => {
+    const params = paramsFor(weekday);
+    const all = searchHikes(context(weekday), params);
+    // The Jerusalem hills.
+    const area = { south: 31.6, west: 34.9, north: 31.9, east: 35.3 };
+    const r = searchHikes(context(weekday), { ...params, area });
+    expect(r.timings.reused).toBe(true);
+    expect(r.hits.length).toBeGreaterThan(0);
+    expectSound(r, params);
+    for (const h of r.hits)
+      for (const x of [h, ...h.otherOptions]) {
+        expect(x.startLat).toBeGreaterThanOrEqual(area.south);
+        expect(x.startLat).toBeLessThanOrEqual(area.north);
+        expect(x.startLon).toBeGreaterThanOrEqual(area.west);
+        expect(x.startLon).toBeLessThanOrEqual(area.east);
+      }
+    expect(r.feasibleSections).toBeLessThan(all.feasibleSections);
+    // Reused or not, the same result.
+    const fresh = searchHikes(context(weekday), { ...params, area }, { reuse: false });
+    expect(withoutTimings(fresh)).toEqual(withoutTimings(r));
   });
 });

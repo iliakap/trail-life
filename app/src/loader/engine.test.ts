@@ -136,7 +136,7 @@ describe('DataEngine.load', () => {
 
 /** A search result without its run times, which differ from run to run. */
 function withoutTimings(r: SearchResult): SearchResult {
-  const timings = { raptor: 0, choose: 0, sections: 0, results: 0, total: 0 };
+  const timings = { reused: false, raptor: 0, choose: 0, sections: 0, results: 0, total: 0 };
   return { ...r, elapsedMs: 0, timings };
 }
 
