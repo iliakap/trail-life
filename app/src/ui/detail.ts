@@ -14,6 +14,8 @@ export type Step = {
   /** Minutes after midnight (possibly fractional). */
   start: number;
   end: number;
+  /** A ride's leg, for its line pill. */
+  ride?: SearchRideLeg;
 };
 
 export type DetailModel = {
@@ -33,7 +35,9 @@ function key(p: SearchPlace): PlaceKey {
 function step(l: SearchLeg): Step {
   const from = l.kind === 'ride' ? `stop:${String(l.from.stop)}` : key(l.from);
   const to = l.kind === 'ride' ? `stop:${String(l.to.stop)}` : key(l.to);
-  return { kind: l.kind, text: legText(l), from, to, start: l.departure, end: l.arrival };
+  const s: Step = { kind: l.kind, text: legText(l), from, to, start: l.departure, end: l.arrival };
+  if (l.kind === 'ride') s.ride = l;
+  return s;
 }
 
 /** The hike as a step: on the trail at trailStart for trailMinutes. */

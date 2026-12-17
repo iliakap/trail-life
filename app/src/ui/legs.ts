@@ -29,6 +29,17 @@ export function lineLabel(l: SearchRideLeg): string {
   return l.routeType === 2 ? t('results.train') : t('legs.line', { line: isolate(l.line) });
 }
 
+/** A ride without its line (shown beside it as a pill): "Egged · from A to B, arriving 09:10". */
+export function rideBody(l: SearchRideLeg): string {
+  const agency = getLang() === 'he' ? l.agencyHe : l.agency;
+  return t(agency === '' ? 'legs.rideBodyNoAgency' : 'legs.rideBody', {
+    agency: isolate(agency),
+    from: stopLabel(l.from),
+    to: stopLabel(l.to),
+    arr: clock(l.arrival),
+  });
+}
+
 export function legText(l: SearchLeg): string {
   if (l.kind === 'ride')
     return t(l.agency === '' && l.agencyHe === '' ? 'legs.rideNoAgency' : 'legs.ride', {

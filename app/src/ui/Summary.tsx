@@ -23,9 +23,9 @@ export function Summary({ summary: s }: { summary: LoadSummary }) {
     [t('summary.time'), ms(s.timings.total)],
   );
   return (
-    <section className="box">
-      <h2>{t('summary.title')}</h2>
-      <dl className="summary">
+    <section className="summary-body">
+      <h2 className="visually-hidden">{t('summary.title')}</h2>
+      <dl className="summary num">
         {rows.map(([k, v]) => (
           <div key={k}>
             <dt>{k}</dt>

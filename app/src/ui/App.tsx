@@ -30,8 +30,15 @@ import {
   type Favourite,
   type Home,
 } from './personal.ts';
-import { Results } from './Results.tsx';
-import { DEFAULT_FORM, SearchForm, type FormValues, type Origin } from './SearchForm.tsx';
+import { Icon } from './icons.tsx';
+import { Results, ResultsLoading } from './Results.tsx';
+import {
+  DEFAULT_FORM,
+  SearchForm,
+  SearchSummary,
+  type FormValues,
+  type Origin,
+} from './SearchForm.tsx';
 import { Summary } from './Summary.tsx';
 import { useOnline } from './useOnline.ts';
 
@@ -74,6 +81,11 @@ type SearchState =
   | { status: 'error'; error: WorkerErrorInfo };
 
 const HASH = /^#hike=(\d+)$/;
+
+/** True when the list and the detail view sit side by side (app.css, the wide layout). */
+function twoPane(): boolean {
+  return window.matchMedia('(min-width: 900px)').matches;
+}
 
 /** The identifying part of a favourite, which is what the search is given. */
 function stretchOf(f: Favourite): Stretch {
@@ -138,6 +150,8 @@ export function App() {
   const [favourites, setFavourites] = useState<Favourite[]>(() => loadFavourites());
   const [favNote, setFavNote] = useState<FavouriteNote>();
   const [search, setSearch] = useState<SearchState>({ status: 'idle' });
+  // The form reopened over the results (Edit, or a change to its values); a search collapses it.
+  const [editing, setEditing] = useState(false);
   // Only the newest search's answer is shown, and only for the date chosen now.
   const [openSection, setOpenSection] = useState<number | undefined>(undefined);
   // True when this page itself pushed the hash, so "back" can go back in history.
@@ -170,7 +184,8 @@ export function App() {
     // Another stretch of the same trail replaces the view: "back" still returns to the list.
     window.history.replaceState(null, '', `#hike=${String(section)}`);
     setOpenSection(section);
-    window.scrollTo(0, 0);
+    if (twoPane()) document.querySelector('.main-detail')?.scrollTo(0, 0);
+    else window.scrollTo(0, 0);
   }, []);
   const closeDetail = useCallback(() => {
     if (pushed.current) {
@@ -265,6 +280,11 @@ export function App() {
   const setValues = (v: FormValues) => {
     if (v.pace !== form.pace) savePace(v.pace);
     setForm(v);
+    setEditing(true);
+  };
+  const pickOrigin = (o: Origin | undefined) => {
+    setOrigin(o);
+    setEditing(true);
   };
   const toggleStar = (hit: SearchHit) => {
     setFavourites((list) => toggleFavourite(list, hit));
@@ -300,6 +320,7 @@ export function App() {
       ...(form.homeBy === null ? {} : { homeBy: form.homeBy }),
     };
     const seq = ++searchSeq.current;
+    setEditing(false);
     setSearch({ status: 'running' });
     client
       .search(params)
@@ -347,23 +368,33 @@ export function App() {
   const detailOpen = client !== undefined && shown !== undefined && search.status === 'done';
   // Show the detail from its top, and the list where it was left.
   useEffect(() => {
+    // Side by side (wide screens) the list stays where it is.
+    if (twoPane()) return;
     if (detailOpen) window.scrollTo(0, 0);
     else window.scrollTo(0, listScroll.current);
   }, [detailOpen]);
+  const searched = search.status === 'done' && search.result.date === date;
+  const collapsed = (searched || search.status === 'running') && !editing;
   return (
     <div className="app">
       <header className="header">
         <div className="header-top">
-          <h1>{t('app.title')}</h1>
+          <h1 className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <Icon name="hike" />
+            </span>
+            {t('app.title')}
+          </h1>
           <div className="header-actions">
             {!online && (
               <span className="badge offline" role="status" title={t('offline.title')}>
+                <Icon name="offline" />
                 {t('offline.badge')}
               </span>
             )}
             <button
               type="button"
-              className="small"
+              className="text-button"
               name="lang"
               lang={lang === 'he' ? 'en' : 'he'}
               aria-label={t('lang.switchLabel')}
@@ -375,7 +406,7 @@ export function App() {
             </button>
             <button
               type="button"
-              className="small"
+              className="text-button"
               name="about"
               onClick={() => {
                 setAboutOpen(true);
@@ -385,14 +416,14 @@ export function App() {
             </button>
           </div>
         </div>
-        <p>{t('app.tagline')}</p>
+        {search.status === 'idle' && !detailOpen && <p className="tagline">{t('app.tagline')}</p>}
       </header>
       {updateReady && (
         <div className="update-notice" role="status" data-testid="update-notice">
           <span>{t('update.notice')}</span>
           <button
             type="button"
-            className="small"
+            className="button small"
             onClick={() => {
               window.location.reload();
             }}
@@ -401,21 +432,19 @@ export function App() {
           </button>
         </div>
       )}
-      <main className="main">
-        {detailOpen && (
-          <Detail
-            client={client}
-            hit={shown.hit}
-            family={shown.family}
-            origin={search.origin}
-            date={search.result.date}
-            favourites={favourites}
-            onToggleFavourite={toggleStar}
-            onBack={closeDetail}
-            onSwitch={switchDetail}
-          />
-        )}
-        <div className="main-list" hidden={detailOpen}>
+      <main className={detailOpen ? 'main has-detail' : 'main'}>
+        <div className="main-list">
+          {collapsed && (
+            <SearchSummary
+              date={date}
+              values={form}
+              origin={origin}
+              home={home}
+              onEdit={() => {
+                setEditing(true);
+              }}
+            />
+          )}
           {manifest && (
             <SearchForm
               manifest={manifest}
@@ -427,22 +456,40 @@ export function App() {
               values={form}
               onValues={setValues}
               origin={origin}
-              onOrigin={setOrigin}
+              onOrigin={pickOrigin}
               home={home}
               onHome={setHome}
               canSearch={canSearch}
               searching={search.status === 'running'}
+              hidden={collapsed}
               onSearch={() => {
                 runSearch();
               }}
             />
           )}
-          <Favourites
-            list={favourites}
-            note={favNote}
-            onOpen={openFavourite}
-            onRemove={removeFavourite}
-          />
+          {search.status === 'error' && (
+            <p className="card notice error" role="alert">
+              <Icon name="warning" />
+              <span>{t('error.search', { message: search.error.message })}</span>
+            </p>
+          )}
+          {departurePast && (
+            <p className="card notice" role="status" data-testid="departure-past">
+              <Icon name="clock" />
+              <span>{t('form.departurePast', { time: form.departure, now: clock(now) })}</span>
+            </p>
+          )}
+          {search.status === 'running' && <ResultsLoading />}
+          {searched && (
+            <Results
+              result={search.result}
+              openSection={detailOpen ? openSection : undefined}
+              client={client}
+              favourites={favourites}
+              onOpen={openDetail}
+              onToggleFavourite={toggleStar}
+            />
+          )}
           <LoadStatus
             manifest={mstate}
             load={load}
@@ -452,29 +499,40 @@ export function App() {
               setAttempt((n) => n + 1);
             }}
           />
-          {search.status === 'error' && (
-            <p className="box error" role="alert">
-              {t('error.search', { message: search.error.message })}
-            </p>
-          )}
-          {departurePast && (
-            <p className="box hint" role="status" data-testid="departure-past">
-              {t('form.departurePast', { time: form.departure, now: clock(now) })}
-            </p>
-          )}
-          {search.status === 'done' && search.result.date === date && (
-            <Results
-              result={search.result}
-              favourites={favourites}
-              onOpen={openDetail}
-              onToggleFavourite={toggleStar}
-            />
-          )}
+          <Favourites
+            list={favourites}
+            note={favNote}
+            onOpen={openFavourite}
+            onRemove={removeFavourite}
+          />
           {load.status === 'loaded' && (
-            <details>
-              <summary>{t('summary.title')}</summary>
+            <details className="card disclosure">
+              <summary>
+                <span>{t('summary.title')}</span>
+                <Icon name="chevronDown" />
+              </summary>
               <Summary summary={load.summary} />
             </details>
+          )}
+        </div>
+        <div className="main-detail">
+          {detailOpen ? (
+            <Detail
+              client={client}
+              hit={shown.hit}
+              family={shown.family}
+              origin={search.origin}
+              date={search.result.date}
+              favourites={favourites}
+              onToggleFavourite={toggleStar}
+              onBack={closeDetail}
+              onSwitch={switchDetail}
+            />
+          ) : (
+            <div className="pane-empty" aria-hidden="true">
+              <Icon name="hike" />
+              <p>{t(searched ? 'pane.empty' : 'pane.start')}</p>
+            </div>
           )}
         </div>
       </main>

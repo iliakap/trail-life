@@ -9,6 +9,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n.ts';
 import type { RideShape, SearchHit, SectionGeometry } from '../protocol.ts';
+import { COLOURS, trailColours } from './colours.ts';
 import { mapPaths, mapRides, type LatLon, type MapPaths } from './detail.ts';
 
 // The library finds its worker next to its own file, which a bundle doesn't keep: name it.
@@ -32,27 +33,22 @@ const STYLE: StyleSpecification = {
       attribution: TILE_ATTRIBUTION,
     },
   },
-  layers: [{ id: 'topo', type: 'raster', source: 'topo' }],
+  layers: [
+    {
+      id: 'topo',
+      type: 'raster',
+      source: 'topo',
+      // A quieter base, so the hike and its legs read over the topo map's roads.
+      paint: {
+        'raster-saturation': -0.7,
+        'raster-contrast': -0.15,
+        'raster-brightness-min': 0.12,
+      },
+    },
+  ],
 };
 
-const COLOURS: Record<string, string> = {
-  red: '#d32f2f',
-  blue: '#1565c0',
-  green: '#2e7d32',
-  black: '#212121',
-  orange: '#ef6c00',
-  yellow: '#f9a825',
-  white: '#ffffff',
-  purple: '#7b1fa2',
-  brown: '#6d4c41',
-};
-
-/** The line colour for a trail's marking colour, and an outline that stands out against it. */
-export function trailColours(colour: string): { line: string; outline: string } {
-  const line = COLOURS[colour] ?? '#e65100';
-  const light = colour === 'white' || colour === 'yellow';
-  return { line, outline: light ? '#333333' : '#ffffff' };
-}
+export { COLOURS, trailColours };
 
 const lonLat = (c: LatLon): [number, number] => [c[1], c[0]];
 const feature = (coords: LatLon[], properties = {}) => ({
@@ -192,12 +188,20 @@ export default function MapView({ hit, geometry, origin, rideShapes }: MapViewPr
         source: 'walks',
         paint: { 'line-color': '#111111', 'line-width': 3, 'line-dasharray': [1.5, 1.5] },
       });
+      // The hike: a thin dark edge, a light casing (dark for a white or yellow blaze), the colour.
+      map.addLayer({
+        id: 'section-edge',
+        type: 'line',
+        source: 'section',
+        layout: round,
+        paint: { 'line-color': '#111827', 'line-width': 12, 'line-opacity': 0.55 },
+      });
       map.addLayer({
         id: 'section-outline',
         type: 'line',
         source: 'section',
         layout: round,
-        paint: { 'line-color': outline, 'line-width': 9 },
+        paint: { 'line-color': outline === '#ffffff' ? '#ffffff' : '#374151', 'line-width': 10 },
       });
       map.addLayer({
         id: 'section',

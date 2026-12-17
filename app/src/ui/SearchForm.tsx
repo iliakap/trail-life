@@ -1,8 +1,9 @@
-import { useRef, useState, type SyntheticEvent } from 'react';
+import { Fragment, useRef, useState, type SyntheticEvent } from 'react';
 import { weekdayOf, type Manifest } from '@trail-transit/shared';
 import { locale, t } from '../i18n.ts';
 import { CITIES, cityName } from './cities.ts';
-import { duration } from './format.ts';
+import { clock, duration } from './format.ts';
+import { Icon } from './icons.tsx';
 import { MAX_HOME_NAME, pacePercent, PACE_STEPS, snapPace, type Home } from './personal.ts';
 
 /** The form's inputs, as the controls hold them. */
@@ -100,6 +101,8 @@ export function SearchForm(props: {
   canSearch: boolean;
   searching: boolean;
   onSearch: () => void;
+  /** Collapsed into the summary bar (the form stays mounted, keeping its state). */
+  hidden?: boolean;
 }) {
   const { values: v, onValues, origin, home } = props;
   const homeName = home ? home.name || t('home.name') : '';
@@ -139,42 +142,95 @@ export function SearchForm(props: {
           ? t('location.failed')
           : undefined;
 
+  const cityValue = origin && origin.source !== 'gps' ? origin.source : '';
   return (
-    <form className="box form" onSubmit={submit}>
-      <label className="field">
-        <span>{t('date.label')}</span>
-        {/* Only the manifest's days can be chosen. */}
-        <select
-          name="date"
-          value={props.date}
-          onChange={(e) => {
-            props.onDate(e.target.value);
-          }}
-        >
-          {props.manifest.days.map((d) => (
-            <option key={d.date} value={d.date}>
-              {dateLabel(d.date)}
-            </option>
-          ))}
-        </select>
-        {props.date !== '' && weekdayOf(props.date) === 6 && (
-          <span className="hint warn" data-testid="saturday">
-            {t('results.saturday')}
+    <form className="card form" onSubmit={submit} hidden={props.hidden}>
+      <div className="row row-date">
+        <label className="field">
+          <span className="label">{t('date.label')}</span>
+          {/* Only the manifest's days can be chosen. */}
+          <span className="select">
+            <select
+              name="date"
+              value={props.date}
+              onChange={(e) => {
+                props.onDate(e.target.value);
+              }}
+            >
+              {props.manifest.days.map((d) => (
+                <option key={d.date} value={d.date}>
+                  {dateLabel(d.date)}
+                </option>
+              ))}
+            </select>
+            <Icon name="chevronDown" />
           </span>
-        )}
-      </label>
+        </label>
+        <label className="field">
+          <span className="label">{t('form.departure')}</span>
+          <input
+            type="time"
+            name="departure"
+            className="control num"
+            required
+            value={v.departure}
+            onChange={(e) => {
+              set({ departure: e.target.value });
+            }}
+          />
+        </label>
+      </div>
+      {props.date !== '' && weekdayOf(props.date) === 6 && (
+        <p className="hint warn" data-testid="saturday">
+          <Icon name="warning" />
+          <span>{t('results.saturday')}</span>
+        </p>
+      )}
 
       <fieldset className="field location">
-        <legend>{t('location.label')}</legend>
-        <button
-          type="button"
-          name="locate"
-          onClick={useMyLocation}
-          disabled={geo === 'locating'}
-          className={origin?.source === 'gps' ? 'selected' : undefined}
-        >
-          {geo === 'locating' ? t('location.locating') : t('location.useMine')}
-        </button>
+        <legend className="label">{t('location.label')}</legend>
+        <div className="seg">
+          <button
+            type="button"
+            name="locate"
+            onClick={useMyLocation}
+            disabled={geo === 'locating'}
+            className={origin?.source === 'gps' ? 'seg-button selected' : 'seg-button'}
+            aria-pressed={origin?.source === 'gps'}
+          >
+            <Icon name="location" />
+            <span>{geo === 'locating' ? t('location.locating') : t('location.useMine')}</span>
+          </button>
+          <label className={cityValue === '' ? 'select' : 'select selected'}>
+            <span className="visually-hidden">{t('location.city')}</span>
+            <select
+              ref={citySelect}
+              name="city"
+              value={cityValue}
+              onChange={(e) => {
+                if (e.target.value === 'home' && home) {
+                  props.onOrigin({ lat: home.lat, lon: home.lon, source: 'home' });
+                  return;
+                }
+                const c = CITIES.find((x) => x.id === e.target.value);
+                props.onOrigin(c ? { lat: c.lat, lon: c.lon, source: c.id } : undefined);
+              }}
+            >
+              <option value="">{t('location.choose')}</option>
+              {home && (
+                <option value="home" data-testid="home-option">
+                  {homeName}
+                </option>
+              )}
+              {CITIES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {cityName(c)}
+                </option>
+              ))}
+            </select>
+            <Icon name="chevronDown" />
+          </label>
+        </div>
         {origin?.source === 'gps' && (
           <p className="hint" role="status">
             {t('location.using', { m: Math.round(origin.accuracyM ?? 0) })}
@@ -182,42 +238,15 @@ export function SearchForm(props: {
         )}
         {geoMessage && (
           <p className="hint warn" role="alert" data-testid="geo-fallback">
-            {geoMessage}
+            <Icon name="warning" />
+            <span>{geoMessage}</span>
           </p>
         )}
-        <label className="field">
-          <span>{t('location.city')}</span>
-          <select
-            ref={citySelect}
-            name="city"
-            value={origin && origin.source !== 'gps' ? origin.source : ''}
-            onChange={(e) => {
-              if (e.target.value === 'home' && home) {
-                props.onOrigin({ lat: home.lat, lon: home.lon, source: 'home' });
-                return;
-              }
-              const c = CITIES.find((x) => x.id === e.target.value);
-              props.onOrigin(c ? { lat: c.lat, lon: c.lon, source: c.id } : undefined);
-            }}
-          >
-            <option value="">{t('location.choose')}</option>
-            {home && (
-              <option value="home" data-testid="home-option">
-                {homeName}
-              </option>
-            )}
-            {CITIES.map((c) => (
-              <option key={c.id} value={c.id}>
-                {cityName(c)}
-              </option>
-            ))}
-          </select>
-        </label>
         {origin && origin.source !== 'home' && (
           <button
             type="button"
             name="saveHome"
-            className="small"
+            className="text-button"
             onClick={() => {
               props.onHome({ name: home?.name ?? '', lat: origin.lat, lon: origin.lon });
               props.onOrigin({ lat: origin.lat, lon: origin.lon, source: 'home' });
@@ -231,122 +260,127 @@ export function SearchForm(props: {
             <p className="hint" role="status">
               {t('home.using', { name: homeName })} {t('home.saved')}
             </p>
-            <label className="field">
-              <span>{t('home.rename')}</span>
-              <input
-                type="text"
-                name="homeName"
-                maxLength={MAX_HOME_NAME}
-                placeholder={t('home.name')}
-                value={home.name}
-                onChange={(e) => {
-                  props.onHome({ ...home, name: e.target.value });
+            <div className="home-row">
+              <label className="field">
+                <span className="visually-hidden">{t('home.rename')}</span>
+                <input
+                  type="text"
+                  name="homeName"
+                  className="control"
+                  maxLength={MAX_HOME_NAME}
+                  placeholder={t('home.name')}
+                  aria-label={t('home.rename')}
+                  value={home.name}
+                  onChange={(e) => {
+                    props.onHome({ ...home, name: e.target.value });
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                name="clearHome"
+                className="text-button"
+                onClick={() => {
+                  props.onHome(undefined);
+                  props.onOrigin(undefined);
                 }}
-              />
-            </label>
-            <button
-              type="button"
-              name="clearHome"
-              className="small"
-              onClick={() => {
-                props.onHome(undefined);
-                props.onOrigin(undefined);
-              }}
-            >
-              {t('home.clear')}
-            </button>
+              >
+                {t('home.clear')}
+              </button>
+            </div>
           </div>
         )}
       </fieldset>
 
       <div className="row">
         <label className="field">
-          <span>{t('form.departure')}</span>
-          <input
-            type="time"
-            name="departure"
-            required
-            value={v.departure}
-            onChange={(e) => {
-              set({ departure: e.target.value });
-            }}
-          />
+          <span className="label">{t('form.homeBy')}</span>
+          <span className="select">
+            <select
+              name="homeBy"
+              value={v.homeBy ?? ''}
+              onChange={(e) => {
+                set({ homeBy: e.target.value === '' ? null : Number(e.target.value) });
+              }}
+            >
+              <option value="">{t('form.homeByAny')}</option>
+              {HOME_BY_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  {m === 1440 ? t('form.midnight') : `${String(m / 60)}:00`}
+                </option>
+              ))}
+            </select>
+            <Icon name="chevronDown" />
+          </span>
         </label>
         <label className="field">
-          <span>{t('form.homeBy')}</span>
-          <select
-            name="homeBy"
-            value={v.homeBy ?? ''}
-            onChange={(e) => {
-              set({ homeBy: e.target.value === '' ? null : Number(e.target.value) });
-            }}
-          >
-            <option value="">{t('form.homeByAny')}</option>
-            {HOME_BY_OPTIONS.map((m) => (
-              <option key={m} value={m}>
-                {m === 1440 ? t('form.midnight') : `${String(m / 60)}:00`}
-              </option>
-            ))}
-          </select>
+          <span className="label">{t('form.transport')}</span>
+          <span className="select">
+            <select
+              name="transport"
+              value={v.transportMinutes}
+              onChange={(e) => {
+                set({ transportMinutes: Number(e.target.value) });
+              }}
+            >
+              {TRANSPORT_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  {duration(m)}
+                </option>
+              ))}
+            </select>
+            <Icon name="chevronDown" />
+          </span>
         </label>
       </div>
 
-      <label className="field">
-        <span>{t('form.transport')}</span>
-        <select
-          name="transport"
-          value={v.transportMinutes}
-          onChange={(e) => {
-            set({ transportMinutes: Number(e.target.value) });
-          }}
-        >
-          {TRANSPORT_OPTIONS.map((m) => (
-            <option key={m} value={m}>
-              {duration(m)}
-            </option>
-          ))}
-        </select>
-      </label>
-
       <div className="row">
         <label className="field">
-          <span>{t('form.hikeMin')}</span>
-          <select
-            name="hikeMin"
-            value={v.hikeMin}
-            onChange={(e) => {
-              const m = Number(e.target.value);
-              set({ hikeMin: m, hikeMax: Math.max(m, v.hikeMax) });
-            }}
-          >
-            {HIKE_OPTIONS.map((m) => (
-              <option key={m} value={m}>
-                {duration(m)}
-              </option>
-            ))}
-          </select>
+          <span className="label">{t('form.hikeMin')}</span>
+          <span className="select">
+            <select
+              name="hikeMin"
+              value={v.hikeMin}
+              onChange={(e) => {
+                const m = Number(e.target.value);
+                set({ hikeMin: m, hikeMax: Math.max(m, v.hikeMax) });
+              }}
+            >
+              {HIKE_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  {duration(m)}
+                </option>
+              ))}
+            </select>
+            <Icon name="chevronDown" />
+          </span>
         </label>
         <label className="field">
-          <span>{t('form.hikeMax')}</span>
-          <select
-            name="hikeMax"
-            value={v.hikeMax}
-            onChange={(e) => {
-              const m = Number(e.target.value);
-              set({ hikeMax: m, hikeMin: Math.min(m, v.hikeMin) });
-            }}
-          >
-            {HIKE_OPTIONS.map((m) => (
-              <option key={m} value={m}>
-                {duration(m)}
-              </option>
-            ))}
-          </select>
+          <span className="label">{t('form.hikeMax')}</span>
+          <span className="select">
+            <select
+              name="hikeMax"
+              value={v.hikeMax}
+              onChange={(e) => {
+                const m = Number(e.target.value);
+                set({ hikeMax: m, hikeMin: Math.min(m, v.hikeMin) });
+              }}
+            >
+              {HIKE_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  {duration(m)}
+                </option>
+              ))}
+            </select>
+            <Icon name="chevronDown" />
+          </span>
         </label>
       </div>
 
       <div className="field pace">
-        <label htmlFor="pace">{t('pace.label')}</label>
+        <label htmlFor="pace" className="label">
+          {t('pace.label')}
+        </label>
         <input
           id="pace"
           type="range"
@@ -356,6 +390,9 @@ export function SearchForm(props: {
           step={1}
           value={PACE_STEPS.indexOf(snapPace(v.pace))}
           aria-valuetext={paceText(v.pace)}
+          style={{
+            ['--fill' as string]: `${String((PACE_STEPS.indexOf(snapPace(v.pace)) / (PACE_STEPS.length - 1)) * 100)}%`,
+          }}
           onChange={(e) => {
             set({ pace: PACE_STEPS[Number(e.target.value)] ?? 1 });
           }}
@@ -370,10 +407,92 @@ export function SearchForm(props: {
         </span>
       </div>
 
-      <button type="submit" name="search" className="primary" disabled={!props.canSearch}>
+      <button type="submit" name="search" className="button primary" disabled={!props.canSearch}>
         {props.searching ? t('form.searching') : t('form.search')}
       </button>
-      {!origin && <p className="hint">{t('form.needOrigin')}</p>}
+      {!origin && <p className="hint center">{t('form.needOrigin')}</p>}
     </form>
+  );
+}
+
+/** The search in one line, shown in place of the form once results are in. */
+export function SearchSummary({
+  date,
+  values: v,
+  origin,
+  home,
+  onEdit,
+}: {
+  date: string;
+  values: FormValues;
+  origin: Origin | undefined;
+  home: Home | undefined;
+  onEdit: () => void;
+}) {
+  const day =
+    date === ''
+      ? ''
+      : new Intl.DateTimeFormat(locale(), {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+          timeZone: 'UTC',
+        }).format(new Date(`${date}T00:00:00Z`));
+  const city = CITIES.find((c) => c.id === origin?.source);
+  const place =
+    origin?.source === 'gps'
+      ? t('chips.myLocation')
+      : origin?.source === 'home'
+        ? home?.name || t('home.name')
+        : city
+          ? cityName(city).replace(/\s*\(.*\)$/, '')
+          : '';
+  const p = pacePercent(v.pace);
+  const parts = [
+    t('chips.leave', { time: v.departure }),
+    v.homeBy === null
+      ? t('chips.homeAny')
+      : t('chips.homeBy', {
+          time: v.homeBy === 1440 ? t('form.midnight').toLowerCase() : clock(v.homeBy),
+        }),
+    t('chips.transport', { d: duration(v.transportMinutes) }),
+    t('chips.hike', { min: duration(v.hikeMin), max: duration(v.hikeMax) }),
+    ...(p === 0 ? [] : [t('chips.pace', { name: t(p < 0 ? 'pace.brisk' : 'pace.relaxed') })]),
+  ];
+  return (
+    <div className="chipbar" data-testid="search-summary">
+      <div className="chipbar-inner">
+        <p className="chip-text num">
+          <b className="chip">{day}</b>
+          {place !== '' && (
+            <>
+              {' · '}
+              <span className="chip">
+                {t('chips.from')}{' '}
+                <b>
+                  <bdi>{place}</bdi>
+                </b>
+              </span>
+            </>
+          )}
+          {parts.map((x) => (
+            <Fragment key={x}>
+              {' · '}
+              <span className="chip">{x}</span>
+            </Fragment>
+          ))}
+        </p>
+        <button
+          type="button"
+          name="edit"
+          className="edit-button"
+          aria-label={t('chips.editLabel')}
+          onClick={onEdit}
+        >
+          <Icon name="edit" />
+          <span>{t('chips.edit')}</span>
+        </button>
+      </div>
+    </div>
   );
 }

@@ -122,7 +122,7 @@ export function About({
           )}
           {t('about.version', { version: version ?? t('about.versionUnknown') })}
         </p>
-        <button type="button" className="primary" onClick={onClose}>
+        <button type="button" className="button primary" onClick={onClose}>
           {t('about.close')}
         </button>
       </div>

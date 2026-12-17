@@ -226,6 +226,13 @@ describe.skipIf(!hasData)('detail view on real data', () => {
             pts?.lon[to?.point ?? -1],
           ]);
           expect(g.stops.length, label).toBe(new Set(wanted).size);
+          // The profile: one distance and height per point, from 0, the distance the section's.
+          expect(g.distM.length, label).toBe(g.line.length / 2);
+          expect(g.elevM.length, label).toBe(g.line.length / 2);
+          expect([g.distM[0], g.elevM[0]], label).toEqual([0, 0]);
+          expect(Math.abs((g.distM[g.distM.length - 1] ?? 0) - x.trailM), label).toBeLessThan(2);
+          // The net height change can't exceed the climb (up) or fall below minus the descent.
+          expect(g.elevM[g.elevM.length - 1] ?? 0, label).toBeLessThanOrEqual(x.climbM + 1);
         }
       }
     },

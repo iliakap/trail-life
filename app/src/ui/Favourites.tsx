@@ -2,6 +2,7 @@
 // shows what was saved (name, distance, climb), so it works before any data has loaded.
 import { getLang, num, t } from '../i18n.ts';
 import { km } from './format.ts';
+import { Icon } from './icons.tsx';
 import type { Favourite } from './personal.ts';
 
 /** What happened when a favourite was tapped, shown under the list. */
@@ -33,7 +34,7 @@ export function StarButton({ starred, onToggle }: { starred: boolean; onToggle: 
         onToggle();
       }}
     >
-      <span aria-hidden="true">{starred ? '★' : '☆'}</span>
+      <Icon name="star" filled={starred} />
     </button>
   );
 }
@@ -50,10 +51,10 @@ export function Favourites({
   onRemove: (f: Favourite) => void;
 }) {
   return (
-    <section className="box favourites" data-testid="favourites">
-      <h2>
+    <section className="card favourites" data-testid="favourites">
+      <h2 className="card-title">
         {t('fav.title')}
-        {list.length > 0 && <> ({num(list.length)})</>}
+        {list.length > 0 && <span className="count num"> ({num(list.length)})</span>}
       </h2>
       {list.length === 0 ? (
         <p className="hint">{t('fav.empty')}</p>

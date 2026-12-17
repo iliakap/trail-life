@@ -1,40 +1,70 @@
 import type { KeyboardEvent } from 'react';
 import { weekdayOf } from '@trail-transit/shared';
-import { arrow, num, t, tp } from '../i18n.ts';
-import type { Relaxation, SearchHit, SearchLeg, SearchResult } from '../protocol.ts';
+import { num, t, tp } from '../i18n.ts';
+import type { Relaxation, SearchHit, SearchResult } from '../protocol.ts';
+import type { DataClient } from '../worker/client.ts';
 import { clock, duration, km } from './format.ts';
-import { lineLabel } from './legs.ts';
+import { Icon } from './icons.tsx';
+import { LegRow } from './LegRow.tsx';
+import { Swatch, TrailThumb } from './TrailThumb.tsx';
+import { useSectionGeometry } from './useGeometry.ts';
 import { Warnings } from './Warnings.tsx';
 import { StarButton } from './Favourites.tsx';
 import { isFavourite, type Favourite } from './personal.ts';
 import { TrailName } from './TrailName.tsx';
 
-/** Line labels in travel order: "405", or "Train" for rail (their names are long Hebrew). */
-function lines(legs: SearchLeg[]): string {
-  const names = legs.flatMap((l) =>
-    l.kind !== 'ride' ? [] : [l.routeType === 2 ? lineLabel(l) : l.line],
-  );
-  return names.length > 0 ? names.join(` ${arrow()} `) : t('results.walkOnly');
-}
-
 /** Below this the margin reads as "to spare"; above it, as time "until the last ride". */
 const SPARE_SHOWN_MINUTES = 180;
 
+/** Leave, home and the last ride, side by side (the last ride amber when the margin is short). */
+export function Times({ hit: h }: { hit: SearchHit }) {
+  return (
+    <dl className="times num">
+      <div>
+        <dt>{t('times.leave')}</dt>
+        <dd>
+          {clock(h.leaveHome)}
+          <span className="spare">{t('results.trailStart', { time: clock(h.trailStart) })}</span>
+        </dd>
+      </div>
+      <div>
+        <dt>{t('times.home')}</dt>
+        <dd>≈{clock(h.homeIfLeaveAfterHike)}</dd>
+      </div>
+      <div>
+        <dt>{t('times.lastRide')}</dt>
+        <dd className={h.lastBusWarning ? 'late' : undefined}>
+          {clock(h.lastRideHome)}
+          <span className="spare">
+            {t(h.margin < SPARE_SHOWN_MINUTES ? 'results.margin' : 'results.untilLastRide', {
+              d: duration(h.margin),
+            })}
+          </span>
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
 function Hit({
   hit: h,
-  rank,
+  selected,
   result,
+  client,
   favourites,
   onOpen,
   onToggleFavourite,
 }: {
   hit: SearchHit;
-  rank: number;
+  /** Open in the detail pane beside the list (wide screens). */
+  selected: boolean;
   result: SearchResult;
+  client: DataClient | undefined;
   favourites: readonly Favourite[];
   onOpen: (section: number) => void;
   onToggleFavourite: (hit: SearchHit) => void;
 }) {
+  const geometry = useSectionGeometry(client, h.section);
   const open = () => {
     onOpen(h.section);
   };
@@ -45,7 +75,7 @@ function Hit({
     }
   };
   return (
-    <li className="hit">
+    <li className={selected ? 'hit card selected' : 'hit card'}>
       <div
         className="hit-card"
         role="button"
@@ -54,34 +84,34 @@ function Hit({
         onClick={open}
         onKeyDown={onKey}
       >
-        <div className="hit-name">
-          <span className="rank">{rank}.</span> <TrailName hit={h} />
+        <div className="hit-top">
+          <TrailThumb geometry={geometry} colour={h.colour} />
+          <div className="hit-meta">
+            <div className="hit-name">
+              <Swatch colour={h.colour} />
+              <span className="hit-name-text">
+                <TrailName hit={h} />
+              </span>
+            </div>
+            <div className="hit-facts num">
+              {km(h.trailM)} · {t('results.climb', { m: num(Math.round(h.climbM)) })} ·{' '}
+              <span className="nowrap">≈ {duration(h.hikeMinutes)}</span>
+              {h.isLoop && <> · {t('results.lap', { km: km(h.pieceLengthM) })}</>}
+            </div>
+            <div className="hit-sub num">{t('results.hikeNote')}</div>
+          </div>
         </div>
-        <div className="hit-facts">
-          {km(h.trailM)} · {t('results.climb', { m: num(Math.round(h.climbM)) })} ·{' '}
-          {t('results.hike', { d: duration(h.hikeMinutes) })}
-          {h.isLoop && <> · {t('results.lap', { km: km(h.pieceLengthM) })}</>}
+        <LegRow hit={h} />
+        <Times hit={h} />
+        <div className="hit-warns">
+          <Warnings hit={h} date={result.date} compact />
         </div>
-        <div className="hit-times">
-          {t('results.leave', { time: clock(h.leaveHome) })} ·{' '}
-          {t('results.trailStart', { time: clock(h.trailStart) })}
-        </div>
-        <div className="hit-times">
-          {t('results.lastRide', { time: clock(h.lastRideHome) })} ·{' '}
-          {t(h.margin < SPARE_SHOWN_MINUTES ? 'results.margin' : 'results.untilLastRide', {
-            d: duration(h.margin),
-          })}
-        </div>
-        <div className="hit-times">
-          {t('results.homeAfterHike', { time: clock(h.homeIfLeaveAfterHike) })}
-        </div>
-        <div className="hit-lines">
-          <bdi>{t('results.lines', { out: lines(h.legsOut), back: lines(h.legsBack) })}</bdi>
-        </div>
-        <Warnings hit={h} date={result.date} />
-        <div className="hit-more" aria-hidden="true">
-          {t('results.openDetails')} <span className="flip">›</span>
-        </div>
+        {h.otherOptions.length > 0 && (
+          <div className="hit-others">
+            <span>{tp('results.moreOptions', h.otherOptions.length)}</span>
+            <Icon name="chevron" />
+          </div>
+        )}
       </div>
       <StarButton
         starred={isFavourite(favourites, h)}
@@ -89,9 +119,6 @@ function Hit({
           onToggleFavourite(h);
         }}
       />
-      {h.otherOptions.length > 0 && (
-        <div className="hit-others">{tp('results.moreOptions', h.otherOptions.length)}</div>
-      )}
     </li>
   );
 }
@@ -118,11 +145,12 @@ function relaxationText(r: Relaxation): string {
 function Empty({ result }: { result: SearchResult }) {
   const helpful = (result.relaxations ?? []).filter((r) => r.trails > 0);
   return (
-    <div className="empty" data-testid="empty">
-      <p>{t('results.empty')}</p>
+    <div className="empty card" data-testid="empty">
+      <Icon name="hike" className="empty-icon" />
+      <p className="empty-title">{t('results.empty')}</p>
       {weekdayOf(result.date) === 6 && <p className="hint warn">{t('results.saturday')}</p>}
       {helpful.length > 0 ? (
-        <ul>
+        <ul className="relax">
           {helpful.map((r) => (
             <li key={r.kind}>{relaxationText(r)}</li>
           ))}
@@ -137,48 +165,99 @@ function Empty({ result }: { result: SearchResult }) {
   );
 }
 
+/** Placeholder cards while a search runs. */
+export function ResultsLoading() {
+  return (
+    <section className="results results-loading" aria-busy="true">
+      <p className="visually-hidden" role="status">
+        {t('form.searching')}
+      </p>
+      <div className="results-head" aria-hidden="true">
+        <span className="skel skel-title" />
+      </div>
+      <ul className="hits" aria-hidden="true">
+        {[0, 1, 2].map((i) => (
+          <li key={i} className="hit card skel-card">
+            <div className="hit-top">
+              <span className="skel skel-thumb" />
+              <div className="hit-meta">
+                <span className="skel skel-line wide" />
+                <span className="skel skel-line" />
+                <span className="skel skel-line short" />
+              </div>
+            </div>
+            <span className="skel skel-line legs" />
+            <div className="skel-times">
+              <span className="skel skel-block" />
+              <span className="skel skel-block" />
+              <span className="skel skel-block" />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function Results({
   result,
+  openSection,
+  client,
   favourites,
   onOpen,
   onToggleFavourite,
 }: {
   result: SearchResult;
+  /** The section open in the detail view, if any. */
+  openSection: number | undefined;
+  /** For the thumbnails' geometry. */
+  client: DataClient | undefined;
   favourites: readonly Favourite[];
   onOpen: (section: number) => void;
   onToggleFavourite: (hit: SearchHit) => void;
 }) {
   if (result.originStops === 0)
     return (
-      <p className="box" role="status">
-        {t('results.noStops')}
+      <p className="card notice" role="status">
+        <Icon name="location" />
+        <span>{t('results.noStops')}</span>
       </p>
     );
   return (
-    <section className="box results" aria-live="polite">
-      <h2>{tp('results.title', result.hits.length)}</h2>
-      <p className="hint" hidden={result.hits.length === 0}>
-        {t('results.meta', {
-          ms: num(Math.round(result.elapsedMs)),
-          trails: num(result.feasibleTrails),
-        })}
-      </p>
+    <section className="results" aria-live="polite">
+      <div className="results-head">
+        <h2>{tp('results.title', result.hits.length)}</h2>
+        {result.hits.length > 0 && <span className="results-sort">{t('results.sortNote')}</span>}
+      </div>
       {result.hits.length === 0 ? (
         <Empty result={result} />
       ) : (
-        <ol className="hits">
-          {result.hits.map((h, i) => (
-            <Hit
-              key={h.section}
-              hit={h}
-              rank={i + 1}
-              result={result}
-              favourites={favourites}
-              onOpen={onOpen}
-              onToggleFavourite={onToggleFavourite}
-            />
-          ))}
-        </ol>
+        <>
+          <ol className="hits">
+            {result.hits.map((h) => (
+              <Hit
+                key={h.section}
+                hit={h}
+                selected={
+                  openSection !== undefined &&
+                  (h.section === openSection ||
+                    h.otherOptions.some((o) => o.section === openSection))
+                }
+                result={result}
+                client={client}
+                favourites={favourites}
+                onOpen={onOpen}
+                onToggleFavourite={onToggleFavourite}
+              />
+            ))}
+          </ol>
+          <p className="results-meta num">
+            {t('results.meta', {
+              ms: num(Math.round(result.elapsedMs)),
+              trails: num(result.feasibleTrails),
+            })}
+          </p>
+        </>
       )}
     </section>
   );

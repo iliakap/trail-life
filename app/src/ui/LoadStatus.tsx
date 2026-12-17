@@ -1,4 +1,5 @@
 import { t, type MessageKey } from '../i18n.ts';
+import { Icon } from './icons.tsx';
 import type { LoadProgress, LoadSummary, WorkerErrorInfo } from '../protocol.ts';
 
 export type LoadState =
@@ -38,12 +39,19 @@ function ErrorBox({
   offlineText?: string;
 }) {
   return (
-    <div className="box error" role="alert" data-testid={offlineText ? 'offline-error' : undefined}>
-      <strong>{t('error.title')}</strong>
-      <p>{offlineText ?? t(errorKey[error.kind], { message: error.message })}</p>
-      <button type="button" onClick={onRetry}>
-        {t('error.retry')}
-      </button>
+    <div
+      className="card error-card"
+      role="alert"
+      data-testid={offlineText ? 'offline-error' : undefined}
+    >
+      <Icon name={offlineText ? 'offline' : 'warning'} className="error-icon" />
+      <div className="error-body">
+        <strong>{t('error.title')}</strong>
+        <p>{offlineText ?? t(errorKey[error.kind], { message: error.message })}</p>
+        <button type="button" className="button secondary small" onClick={onRetry}>
+          {t('error.retry')}
+        </button>
+      </div>
     </div>
   );
 }
@@ -74,9 +82,10 @@ export function LoadStatus(props: {
     );
   if (manifest.status === 'loading')
     return (
-      <p className="status" role="status">
-        {t('status.manifest')}
-      </p>
+      <div className="card status loading" role="status">
+        <p>{t('status.manifest')}</p>
+        <progress />
+      </div>
     );
   if (load.status === 'error')
     return (
@@ -92,7 +101,7 @@ export function LoadStatus(props: {
     const p = current(load.progress);
     const ratio = p?.total ? Math.min(1, p.loaded / p.total) : undefined;
     return (
-      <div className="status" role="status">
+      <div className="card status loading" role="status">
         <p>{t('status.loading', { stage: p ? t(`stage.${p.stage}`) : '' })}</p>
         <progress max={1} value={ratio} />
       </div>
@@ -100,10 +109,13 @@ export function LoadStatus(props: {
   }
   if (load.status === 'loaded')
     return (
-      <p className="status" role="status">
-        {t('status.ready', { date: props.date })}
-        {load.summary.reusedStatic && <small>{t('status.dayOnly')}</small>}
-      </p>
+      <div className="status ready" role="status">
+        <Icon name="check" />
+        <p>
+          {t('status.ready', { date: props.date })}
+          {load.summary.reusedStatic && <small>{t('status.dayOnly')}</small>}
+        </p>
+      </div>
     );
   return null;
 }
