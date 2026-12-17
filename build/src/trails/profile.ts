@@ -3,7 +3,7 @@ import { fastMeters, TRAIL_SAMPLE_STEP_M } from '@trail-transit/shared';
 import type { Line } from './join.ts';
 
 /** Elevation changes smaller than this are treated as DEM noise (DESIGN §6.5). */
-export const CLIMB_HYSTERESIS_M = 5;
+export const CLIMB_HYSTERESIS_M = 3;
 
 export type Sampled = { lat: number[]; lon: number[]; distM: number[] };
 
@@ -60,7 +60,8 @@ export function fillGaps(ele: readonly number[]): number[] {
  * wiggles smaller than the hysteresis are ignored and a real climb counts whole. (An earlier
  * version moved a reference level in steps of the hysteresis, which lost up to hysteresisM at
  * both the bottom and the top of every climb: on Lower Nahal Amud, a mostly descending stretch
- * with many small rises, it counted 81 m where this counts 100 m.)
+ * with many small rises, it counted 81 m where this counts 100 m at 5 m hysteresis.) 3 m, not
+ * 5 m: it matched the published climbs of the known hikes better (build/test/known-hikes.json).
  */
 export function cumulativeClimb(
   ele: readonly number[],

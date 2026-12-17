@@ -23,20 +23,20 @@ describe('resample', () => {
   });
 });
 
-describe('cumulativeClimb (5 m hysteresis)', () => {
-  it('counts a steady climb in full once it passes 5 m', () => {
-    expect(cumulativeClimb([0, 4, 8, 12, 16, 20, 25])).toEqual([0, 0, 8, 12, 16, 20, 25]);
+describe('cumulativeClimb (3 m hysteresis)', () => {
+  it('counts a steady climb in full once it passes 3 m', () => {
+    expect(cumulativeClimb([0, 2, 4, 8, 12, 16, 20])).toEqual([0, 0, 4, 8, 12, 16, 20]);
   });
 
   it('counts small rises on a descent from their low point, and the whole of each', () => {
     // Down with two 7 m rises: 0 → -10 → -3 → -20 → -13 → -30: 14 m of climb.
     expect(cumulativeClimb([0, -10, -3, -20, -13, -30]).at(-1)).toBe(14);
-    // A 4 m dip inside a climb doesn't end it: 0 → 10 → 6 → 20 is 20 m, not 10 + 14.
-    expect(cumulativeClimb([0, 10, 6, 20]).at(-1)).toBe(20);
+    // A 2 m dip inside a climb doesn't end it: 0 → 10 → 8 → 20 is 20 m, not 10 + 12.
+    expect(cumulativeClimb([0, 10, 8, 20]).at(-1)).toBe(20);
   });
 
   it('ignores noise smaller than the hysteresis', () => {
-    expect(cumulativeClimb([100, 104, 100, 104, 101, 104, 100]).at(-1)).toBe(0);
+    expect(cumulativeClimb([100, 102, 100, 102, 101, 102, 100]).at(-1)).toBe(0);
   });
 
   it('counts each real climb after a descent', () => {

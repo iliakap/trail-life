@@ -174,7 +174,7 @@ Both Hebrew and English versions are made, from the feature's `name:he` and `nam
 ### 6.4 Ranking and grouping
 
 - **Problem:** in the spike, ranking by hiking time ÷ travel time put trails through cities first (the top result was the Israel National Trail through north Tel Aviv). Long trails also produce thousands of near-identical sections.
-- **Nature score** (worked out in the build): the share of a section's trail length outside built-up land in OSM (`landuse=residential|commercial|industrial|retail`, `place` polygons). Sections under 50% nature are left out by default.
+- **Nature score** (worked out in the build): the share of a section's trail length outside built-up land in OSM (`landuse=residential|commercial|industrial|retail`, and settlement `place` polygons except where they are green land: forest, farmland, orchards, scrub, nature reserves, protected areas and the like; city parks stay built-up). Sections under 50% nature are left out by default.
 - **Score (first version):**
   `score = natureShare × min(1, hikeMinutes / desiredHikeMinutes) × hikeMinutes / (hikeMinutes + travelOut + travelBack)`
   To be tuned against real use.
@@ -182,7 +182,7 @@ Both Hebrew and English versions are made, from the feature's `name:he` and `nam
 
 ### 6.5 Hiking time
 
-`minutes = 15 × km(trail + walks to and from stops) + climb_m / 10`. Climb is summed with 5 m hysteresis on a profile sampled every 50 m, to smooth out noise in the elevation data. Only climbing counts; descent doesn't (plain Naismith's rule).
+`minutes = 15 × km(trail + walks to and from stops) + climb_m / 10`. Climb is summed with 3 m hysteresis on a profile sampled every 50 m, to smooth out noise in the elevation data (3 m rather than 5 m: it matched the published climbs of the known hikes better). Only climbing counts; descent doesn't (plain Naismith's rule).
 
 ---
 
@@ -233,7 +233,7 @@ Sample results that looked right: Jerusalem Trail (20.8 km, +441 m), Haifa Wadis
 | Trains have no line number or city                                         | Use `route_long_name` and `translations.txt`.                                                          |
 | Access point thinning keeps only one stop per 500 m                        | Keep every nearby stop (§5.2).                                                                         |
 | The schedule changes after a build                                         | Rebuild locally about once a week + 14 days ahead; show the build date; disclaimer.                    |
-| Elevation noise in canyons and on cliffs                                   | 5 m hysteresis. Check known hikes in step 3.                                                           |
+| Elevation noise in canyons and on cliffs                                   | 3 m hysteresis, checked against known hikes (build/test/known-hikes.json).                             |
 | Hiking time is an estimate; desert trails are slow                         | Show it as an estimate. Personal speed factor later.                                                   |
 
 ---
