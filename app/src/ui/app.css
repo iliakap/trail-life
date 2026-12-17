@@ -867,6 +867,13 @@ input[type='time']::-webkit-calendar-picker-indicator {
   box-shadow: var(--shadow-hover);
 }
 
+/* Its pin is under the pointer on the browse map. */
+.hit.pin-hovered:not(.selected) {
+  box-shadow:
+    0 0 0 2px var(--ink-3),
+    var(--shadow-hover);
+}
+
 .hit-card {
   padding: 14px;
   border-radius: var(--radius);
@@ -2147,9 +2154,15 @@ progress::-moz-progress-bar {
   color: var(--teal);
 }
 
-.browse-preview .button {
-  min-block-size: 44px;
+.browse-preview-actions {
+  display: flex;
+  gap: 8px;
   margin-block-start: 6px;
+}
+
+.browse-preview .button {
+  flex: 1;
+  min-block-size: 44px;
   font-size: var(--t-base);
 }
 

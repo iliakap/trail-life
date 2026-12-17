@@ -3,16 +3,32 @@
 // chip) reports the visible area, which becomes the search's area filter (browse.ts).
 import type { FilterSpecification, GeoJSONSource, MapMouseEvent } from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
-import { t } from '../i18n.ts';
+import { t, useLang } from '../i18n.ts';
 import type { SearchHit } from '../protocol.ts';
-import { AREA_DEBOUNCE_MS, debounce, ISRAEL, type Bounds, type HoverChannel } from './browse.ts';
-import type { MapView } from './browse.ts';
+import {
+  AREA_DEBOUNCE_MS,
+  debounce,
+  ISRAEL,
+  newCommand,
+  type Bounds,
+  type HoverChannel,
+  type MapView,
+} from './browse.ts';
 import { trailColours } from './colours.ts';
 import { createTopoMap, maplibregl } from './mapBase.ts';
 
 /** A move the app asks for: fit a box (a region chip, "Show all") or go back to a view. */
 export type MapCommand =
   { seq: number; kind: 'fit'; bounds: Bounds } | { seq: number; kind: 'jump'; view: MapView };
+
+/** What the app may ask of a live map. */
+export type BrowseMapHandle = {
+  /**
+   * Drop the search a move by hand is waiting to start (before the detail view opens, or a
+   * region chip moves the map) and return the visible box it would have searched.
+   */
+  takePending: () => Bounds | undefined;
+};
 
 export type BrowseMapProps = {
   hits: readonly SearchHit[];
@@ -22,8 +38,12 @@ export type BrowseMapProps = {
   pinned: number | undefined;
   /** The card under the pointer in the list. */
   hover: HoverChannel;
-  /** Where to open; undefined: the whole country. */
+  /** The pin under the pointer on the map (set here, for the list to mark its card). */
+  pinHover: HoverChannel;
+  /** Where to open; undefined: fit `initialBox`. */
   initialView: MapView | undefined;
+  /** The box to open on when there is no view yet; undefined: the whole country. */
+  initialBox: Bounds | undefined;
   command: MapCommand | undefined;
   /** Two fingers (or Ctrl and the wheel) to move the map, so the page still scrolls. */
   cooperative: boolean;
@@ -33,8 +53,8 @@ export type BrowseMapProps = {
   onArea: (visible: Bounds, byRegion: boolean) => void;
   /** A pin was tapped (or the map elsewhere: undefined). */
   onPin: (section: number | undefined) => void;
-  /** The map exists (true) or went away (false). */
-  onReady: (ready: boolean) => void;
+  /** The map exists (its handle) or went away (undefined). */
+  onReady: (handle: BrowseMapHandle | undefined) => void;
 };
 
 /** Pins within this many pixels of a tap count as tapped (the dots are small for a finger). */
@@ -79,10 +99,16 @@ export default function BrowseMap(props: BrowseMapProps) {
   const { hits, origin, pinned, command, cooperative } = props;
   const el = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
-  const live = useRef<{ map: maplibregl.Map; loaded: boolean } | null>(null);
+  const live = useRef<{ map: maplibregl.Map; loaded: boolean; cancelPending: () => void } | null>(
+    null,
+  );
   // The latest props, for the handlers set up once.
   const now = useRef(props);
   now.current = props;
+  // The last command carried out. One the app made before this map existed is not replayed: the
+  // map opens on the view the app has now (initialView), which already includes it.
+  const seen = useRef(command?.seq ?? 0);
+  const lang = useLang();
 
   useEffect(() => {
     const container = el.current;
@@ -92,7 +118,10 @@ export default function BrowseMap(props: BrowseMapProps) {
       container,
       ...(start
         ? { center: start.center, zoom: start.zoom }
-        : { bounds: box(ISRAEL), fitBoundsOptions: { padding: FIT_PADDING, animate: false } }),
+        : {
+            bounds: box(now.current.initialBox ?? ISRAEL),
+            fitBoundsOptions: { padding: FIT_PADDING, animate: false },
+          }),
       maxBounds: MAX_BOUNDS,
       cooperativeGestures: cooperative,
     });
@@ -102,24 +131,37 @@ export default function BrowseMap(props: BrowseMapProps) {
     }
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     if (import.meta.env.DEV) Object.assign(window, { __trailTransitBrowseMap: map });
-    const state = { map, loaded: false };
-    live.current = state;
-    now.current.onReady(true);
 
     const visible = (): Bounds => {
       const b = map.getBounds();
       return { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() };
     };
+    // Hidden (the detail view is open, or the map's pane): its size is 0.
+    const hidden = () => container.offsetWidth === 0 || container.offsetHeight === 0;
     const area = debounce(() => {
-      now.current.onArea(visible(), false);
+      if (!hidden()) now.current.onArea(visible(), false);
     }, AREA_DEBOUNCE_MS);
-    map.on('movestart', (e) => {
-      if (e.originalEvent) area.cancel();
+    const state = { map, loaded: false, cancelPending: area.cancel };
+    live.current = state;
+    now.current.onReady({
+      takePending: () => {
+        if (!area.pending()) return undefined;
+        area.cancel();
+        return visible();
+      },
+    });
+
+    // Any new move (by hand again, a region chip, going back in history, a resize) replaces
+    // the one a search was waiting on.
+    map.on('movestart', () => {
+      area.cancel();
     });
     map.on('moveend', (e) => {
       const source = (e as { source?: MoveSource }).source;
-      // Hidden (the detail view is open): its size is 0, nothing to report.
-      if (container.offsetWidth === 0 || container.offsetHeight === 0) return;
+      if (hidden()) {
+        area.cancel();
+        return;
+      }
       const c = map.getCenter();
       now.current.onView({ center: [c.lng, c.lat], zoom: map.getZoom() });
       // Moved by hand: search there once the map rests. A region chip: search there now. Other
@@ -148,7 +190,7 @@ export default function BrowseMap(props: BrowseMapProps) {
         id: 'pin-hover',
         type: 'circle',
         source: 'pins',
-        filter: idFilter(now.current.hover.get()),
+        filter: idFilter(now.current.hover.get() ?? now.current.pinHover.get()),
         paint: {
           'circle-radius': 8,
           'circle-color': ['get', 'colour'],
@@ -181,8 +223,8 @@ export default function BrowseMap(props: BrowseMapProps) {
             { layers: ['pins'] },
           )
         : [];
-    map.on('click', (e) => {
-      // The nearest pin to the tap, if any is close enough.
+    /** The nearest pin to a tap or the pointer, if any is close enough. */
+    const nearest = (e: MapMouseEvent): number | undefined => {
       let best: number | undefined;
       let bestD = Infinity;
       for (const f of near(e)) {
@@ -195,21 +237,36 @@ export default function BrowseMap(props: BrowseMapProps) {
           best = h.section;
         }
       }
-      now.current.onPin(best);
+      return best;
+    };
+    map.on('click', (e) => {
+      now.current.onPin(nearest(e));
     });
+    // The pin under the pointer: marked here and its card in the list (pinHover).
     map.on('mousemove', (e) => {
-      map.getCanvas().style.cursor = near(e).length > 0 ? 'pointer' : '';
+      const section = nearest(e);
+      map.getCanvas().style.cursor = section === undefined ? '' : 'pointer';
+      now.current.pinHover.set(section);
+    });
+    map.on('mouseout', () => {
+      now.current.pinHover.set(undefined);
     });
 
-    const offHover = now.current.hover.subscribe((section) => {
-      if (state.loaded) map.setFilter('pin-hover', idFilter(section));
-    });
+    // A card under the pointer wins over a pin under it (they are usually the same one).
+    const showHover = () => {
+      if (state.loaded)
+        map.setFilter('pin-hover', idFilter(now.current.hover.get() ?? now.current.pinHover.get()));
+    };
+    const offHover = now.current.hover.subscribe(showHover);
+    const offPinHover = now.current.pinHover.subscribe(showHover);
 
     return () => {
       offHover();
+      offPinHover();
       area.cancel();
+      now.current.pinHover.set(undefined);
       live.current = null;
-      now.current.onReady(false);
+      now.current.onReady(undefined);
       map.remove();
     };
     // The map is made once; a change of gesture mode remounts it (Browse.tsx keys it).
@@ -242,17 +299,22 @@ export default function BrowseMap(props: BrowseMapProps) {
     return () => {
       m.remove();
     };
-  }, [origin]);
+    // `lang`: its tooltip in the language shown.
+  }, [origin, lang]);
 
   useEffect(() => {
     const state = live.current;
-    if (!state || !command) return;
-    if (command.kind === 'fit')
-      state.map.fitBounds(box(command.bounds), { padding: FIT_PADDING }, {
+    const next = newCommand(command, seen.current);
+    if (!state || !next) return;
+    seen.current = next.seq;
+    // The command's move decides the area now, not a hand move before it.
+    state.cancelPending();
+    if (next.kind === 'fit')
+      state.map.fitBounds(box(next.bounds), { padding: FIT_PADDING }, {
         source: 'region',
       } satisfies { source: MoveSource });
     else
-      state.map.jumpTo({ center: command.view.center, zoom: command.view.zoom }, {
+      state.map.jumpTo({ center: next.view.center, zoom: next.view.zoom }, {
         source: 'restore',
       } satisfies { source: MoveSource });
   }, [command]);

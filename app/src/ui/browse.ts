@@ -108,12 +108,12 @@ export const AREA_DEBOUNCE_MS = 400;
 
 /**
  * Calls `fn` with the last value once `ms` have passed without another call; `cancel` drops a
- * pending call (a new move started, or the map went away).
+ * pending call (a new move started, or the map went away); `pending` tells whether one waits.
  */
 export function debounce<T>(
   fn: (value: T) => void,
   ms: number,
-): { call: (value: T) => void; cancel: () => void } {
+): { call: (value: T) => void; cancel: () => void; pending: () => boolean } {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cancel = () => {
     if (timer !== undefined) clearTimeout(timer);
@@ -128,7 +128,21 @@ export function debounce<T>(
       }, ms);
     },
     cancel,
+    pending: () => timer !== undefined,
   };
+}
+
+/**
+ * A map command to carry out: only one asked for after the map was made (`seen`: the last number
+ * it has carried out, or the one current when it was made). The app keeps its last command, so a
+ * map made again (shown again, or the layout switched) must not replay it: it opens where the
+ * app says the view is now.
+ */
+export function newCommand<C extends { seq: number }>(
+  command: C | undefined,
+  seen: number,
+): C | undefined {
+  return command !== undefined && command.seq > seen ? command : undefined;
 }
 
 /**

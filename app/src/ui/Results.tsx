@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from 'react';
+import { useSyncExternalStore, type KeyboardEvent } from 'react';
 import { weekdayOf } from '@trail-transit/shared';
 import { num, t, tp } from '../i18n.ts';
 import type { Relaxation, SearchHit, SearchResult } from '../protocol.ts';
@@ -54,6 +54,7 @@ function Hit({
   client,
   favourites,
   hover,
+  pinHover,
   onOpen,
   onToggleFavourite,
 }: {
@@ -61,6 +62,7 @@ function Hit({
   /** Open in the detail pane beside the list (wide screens), or its pin tapped on the map. */
   selected: boolean;
   hover: HoverChannel | undefined;
+  pinHover: HoverChannel | undefined;
   result: SearchResult;
   client: DataClient | undefined;
   favourites: readonly Favourite[];
@@ -68,6 +70,11 @@ function Hit({
   onToggleFavourite: (hit: SearchHit) => void;
 }) {
   const geometry = useSectionGeometry(client, h.section);
+  // Only the cards whose answer changes re-render as the pointer moves over the pins.
+  const pinHovered = useSyncExternalStore(
+    pinHover?.subscribe ?? noSubscribe,
+    () => pinHover?.get() === h.section,
+  );
   const open = () => {
     onOpen(h.section);
   };
@@ -85,7 +92,7 @@ function Hit({
   };
   return (
     <li
-      className={selected ? 'hit card selected' : 'hit card'}
+      className={`hit card${selected ? ' selected' : ''}${pinHovered ? ' pin-hovered' : ''}`}
       data-section={h.section}
       onMouseEnter={enter}
       onMouseLeave={leave}
@@ -138,6 +145,8 @@ function Hit({
     </li>
   );
 }
+
+const noSubscribe = () => () => undefined;
 
 function relaxationText(r: Relaxation): string {
   const n = r.trails;
@@ -194,10 +203,8 @@ function Empty({
 /** Placeholder cards while a search runs. */
 export function ResultsLoading() {
   return (
+    // "Searching" is announced by the app's search status line (App.tsx).
     <section className="results results-loading" aria-busy="true">
-      <p className="visually-hidden" role="status">
-        {t('form.searching')}
-      </p>
       <div className="results-head" aria-hidden="true">
         <span className="skel skel-title" />
       </div>
@@ -232,6 +239,7 @@ export function Results({
   areaTransport,
   stale = false,
   hover,
+  pinHover,
   client,
   favourites,
   onOpen,
@@ -248,6 +256,8 @@ export function Results({
   stale?: boolean;
   /** Tells the browse map which card is under the pointer. */
   hover?: HoverChannel | undefined;
+  /** The pin under the pointer on the browse map: its card is marked. */
+  pinHover?: HoverChannel | undefined;
   /** For the thumbnails' geometry. */
   client: DataClient | undefined;
   favourites: readonly Favourite[];
@@ -262,7 +272,9 @@ export function Results({
       </p>
     );
   return (
-    <section className={stale ? 'results stale' : 'results'} aria-live="polite" aria-busy={stale}>
+    // Not a live region: the count is announced by the search status line (App.tsx) or the
+    // map's area line (Browse.tsx), not the whole list again after every move of the map.
+    <section className={stale ? 'results stale' : 'results'} aria-busy={stale}>
       <div className="results-head">
         <h2>{tp('results.title', result.hits.length)}</h2>
         {result.hits.length > 0 && <span className="results-sort">{t('results.sortNote')}</span>}
@@ -283,6 +295,7 @@ export function Results({
                     : h.section === pinned
                 }
                 hover={hover}
+                pinHover={pinHover}
                 result={result}
                 client={client}
                 favourites={favourites}

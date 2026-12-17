@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Manifest, Stretch } from '@trail-transit/shared';
 import { fetchManifest } from '../loader/engine.ts';
-import { setLang, t, useLang } from '../i18n.ts';
+import { setLang, t, tp, useLang } from '../i18n.ts';
 import type {
   ErrorKind,
   LoadProgress,
@@ -29,7 +29,7 @@ import {
   type MapView,
   type RegionId,
 } from './browse.ts';
-import type { MapCommand } from './BrowseMap.tsx';
+import type { BrowseMapHandle, MapCommand } from './BrowseMap.tsx';
 import { Detail } from './Detail.tsx';
 import { Favourites, type FavouriteNote } from './Favourites.tsx';
 import { Footer } from './Footer.tsx';
@@ -159,6 +159,22 @@ function findHit(
 }
 
 /**
+ * Remember the browse map's place and area in the list's history entry (history.state.browse),
+ * so Back puts them back. Not in a detail's entry.
+ */
+function writeBrowseHistory(
+  view: MapView | undefined,
+  area: Bounds | undefined,
+  region: RegionId | undefined,
+): void {
+  if (!view || hashSection() !== undefined) return;
+  const b: BrowseHistory = { view };
+  if (area) b.area = area;
+  if (region) b.region = region;
+  window.history.replaceState(withBrowseHistory(window.history.state, b), '');
+}
+
+/**
  * Drop a `#hike=` hash (a stale one from a reload, or one from before a new search). The entry's
  * state (the browse map's place) stays.
  */
@@ -215,11 +231,14 @@ export function App() {
   const [command, setCommand] = useState<MapCommand>();
   const [pinned, setPinned] = useState<number | undefined>();
   const [hover] = useState(createHoverChannel);
+  const [pinHover] = useState(createHoverChannel);
   const areaNow = useRef<Bounds | undefined>(undefined);
   const regionNow = useRef<RegionId | undefined>(undefined);
   const viewNow = useRef<MapView | undefined>(undefined);
+  // Without a view (a region picked while there was no map), the box the map opens on.
+  const boxNow = useRef<Bounds | undefined>(undefined);
   const commandSeq = useRef(0);
-  const mapReady = useRef(false);
+  const mapHandle = useRef<BrowseMapHandle | undefined>(undefined);
   const lastParams = useRef<SearchParams | undefined>(undefined);
 
   // The browser's back and forward buttons change the hash; the detail view follows it.
@@ -241,6 +260,11 @@ export function App() {
       window.history.replaceState(withBrowseHistory(window.history.state, undefined), '');
   }, []);
   const openDetail = useCallback((section: number) => {
+    // The map was just moved by hand and its search hasn't started: don't search behind the
+    // detail view, but keep that area in the list's history entry, so Back searches it there
+    // (the map already shows it).
+    const moved = mapHandle.current?.takePending();
+    if (moved) writeBrowseHistory(viewNow.current, areaFor(moved), undefined);
     listScroll.current = window.scrollY;
     pushed.current = true;
     window.location.hash = `hike=${String(section)}`;
@@ -395,6 +419,10 @@ export function App() {
       .search(params)
       .then((result) => {
         if (seq !== searchSeq.current || result.date !== shownDate.current) return;
+        // A tapped pin whose trail isn't in the new answer (another area) closes.
+        setPinned((p) =>
+          p !== undefined && result.hits.some((h) => h.section === p) ? p : undefined,
+        );
         setSearch({
           status: 'done',
           result,
@@ -454,12 +482,7 @@ export function App() {
 
   /** Remember the map's place and area in the list's history entry (not a detail's). */
   const writeHistory = () => {
-    const view = viewNow.current;
-    if (!view || hashSection() !== undefined) return;
-    const b: BrowseHistory = { view };
-    if (areaNow.current) b.area = areaNow.current;
-    if (regionNow.current) b.region = regionNow.current;
-    window.history.replaceState(withBrowseHistory(window.history.state, b), '');
+    writeBrowseHistory(viewNow.current, areaNow.current, regionNow.current);
   };
   const setArea = (a: Bounds | undefined) => {
     areaNow.current = a;
@@ -493,13 +516,18 @@ export function App() {
     setPinned(undefined);
     const target = regionById(id)?.bounds ?? ISRAEL;
     setRegion(id);
-    if (mapReady.current) {
+    const map = mapHandle.current;
+    if (map) {
+      // A move by hand waiting to search gives way to the chip.
+      map.takePending();
       // The search follows when the map has moved there (onMapArea).
       setCommand({ seq: ++commandSeq.current, kind: 'fit', bounds: target });
       return;
     }
-    // No map (hidden, or no WebGL): search the region's own box; the map reopens on it.
+    // No map (hidden, still loading, or no WebGL): search the region's own box; the map opens
+    // on it.
     viewNow.current = undefined;
+    boxNow.current = target;
     const a = id === undefined ? undefined : areaFor(target);
     if (!sameArea(a, areaNow.current)) {
       setArea(a);
@@ -521,7 +549,7 @@ export function App() {
     if (!b) return;
     if (!sameView(b.view, viewNow.current)) {
       viewNow.current = b.view;
-      if (mapReady.current) setCommand({ seq: ++commandSeq.current, kind: 'jump', view: b.view });
+      if (mapHandle.current) setCommand({ seq: ++commandSeq.current, kind: 'jump', view: b.view });
     }
     setRegion(b.region);
     if (!sameArea(b.area, areaNow.current)) {
@@ -578,6 +606,16 @@ export function App() {
   const answer =
     search.status === 'done' ? search : search.status === 'running' ? search.prev : undefined;
   const shownAnswer = answer?.result.date === date ? answer : undefined;
+  // Said to screen readers when a search starts and ends. With a map area set, the map's own
+  // line ("N trails in this area") says it instead.
+  const searchStatus =
+    area !== undefined
+      ? ''
+      : search.status === 'running'
+        ? t('form.searching')
+        : searched && search.result.originStops > 0
+          ? tp('results.title', search.result.hits.length)
+          : '';
   // The browse map appears once a search has run, beside the list (wide) or above it.
   const browse =
     search.status === 'idle' ? null : (
@@ -596,12 +634,14 @@ export function App() {
         onPin={tapPin}
         onOpen={openDetail}
         hover={hover}
+        pinHover={pinHover}
         initialView={viewNow.current}
+        initialBox={boxNow.current}
         command={command}
         onView={onMapView}
         onArea={onMapArea}
-        onReady={(ready) => {
-          mapReady.current = ready;
+        onReady={(handle) => {
+          mapHandle.current = handle;
         }}
       />
     );
@@ -709,6 +749,9 @@ export function App() {
               <span>{t('form.departurePast', { time: form.departure, now: clock(now) })}</span>
             </p>
           )}
+          <p className="visually-hidden" role="status" data-testid="search-status">
+            {searchStatus}
+          </p>
           {!wide && browse}
           {search.status === 'running' && !search.prev && <ResultsLoading />}
           {shownAnswer && (
@@ -721,6 +764,7 @@ export function App() {
               }
               stale={search.status === 'running'}
               hover={hover}
+              pinHover={pinHover}
               client={client}
               favourites={favourites}
               onOpen={openDetail}

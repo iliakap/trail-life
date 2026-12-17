@@ -5,6 +5,7 @@ import {
   createHoverChannel,
   debounce,
   ISRAEL,
+  newCommand,
   readBrowseHistory,
   REGIONS,
   regionById,
@@ -104,6 +105,40 @@ describe('debounce', () => {
     d.cancel();
     vi.advanceTimersByTime(1000);
     expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells whether a call is waiting', () => {
+    vi.useFakeTimers();
+    const d = debounce(() => undefined, 400);
+    expect(d.pending()).toBe(false);
+    d.call(1);
+    expect(d.pending()).toBe(true);
+    vi.advanceTimersByTime(400);
+    expect(d.pending()).toBe(false);
+    d.call(2);
+    d.cancel();
+    expect(d.pending()).toBe(false);
+  });
+});
+
+describe('map commands', () => {
+  const fit = (seq: number) => ({ seq, kind: 'fit' as const });
+
+  it('skips the command that was current when the map was made (no replay on remount)', () => {
+    // Made while command 3 was current: seen starts at 3.
+    expect(newCommand(fit(3), 3)).toBeUndefined();
+  });
+
+  it('carries out a command asked for later, once', () => {
+    const c = fit(4);
+    expect(newCommand(c, 3)).toBe(c);
+    // After carrying it out, seen is 4: the same command (a re-render) is not done again.
+    expect(newCommand(c, 4)).toBeUndefined();
+  });
+
+  it('has nothing to do without a command', () => {
+    expect(newCommand(undefined, 0)).toBeUndefined();
+    expect(newCommand(fit(1), 0)?.seq).toBe(1);
   });
 });
 
