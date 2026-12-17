@@ -1,5 +1,5 @@
 // What the app remembers about the person, in localStorage only (never sent anywhere): the
-// pace (speed factor, DESIGN Q10), a saved "home" starting point and starred hikes. Every
+// pace (speed factor, TECH_DESIGN Q10), a saved "home" starting point and starred hikes. Every
 // loader tolerates a missing, corrupt or foreign value and falls back to the default.
 import { hitStretch, samePiece, type Stretch } from '@trail-transit/shared';
 import type { SearchHit } from '../protocol.ts';

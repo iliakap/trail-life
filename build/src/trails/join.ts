@@ -1,4 +1,4 @@
-// Joining one relation's ways into continuous lines (DESIGN §5.2 "Piece").
+// Joining one relation's ways into continuous lines (TECH_DESIGN §5.2 "Piece").
 //
 // OSM doesn't guarantee that a relation's ways are ordered or oriented, or that they touch.
 // joinWays() grows a line from the first unused way, attaching at either end any unused way
@@ -16,7 +16,7 @@ import { fastMeters } from '@trail-transit/shared';
 
 export type Line = { lat: number[]; lon: number[] };
 
-/** Largest gap between two ways' ends that is bridged, meters (DESIGN §5.2). */
+/** Largest gap between two ways' ends that is bridged, meters (TECH_DESIGN §5.2). */
 export const JOIN_GAP_M = 30;
 /** Gaps under this count as touching. */
 const TOUCH_M = 1;

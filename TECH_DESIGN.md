@@ -322,7 +322,7 @@ Subagents can do the work. Each one starts cold, reads this document and the cod
 
 - Read-only code searches and lookups use **Haiku 5.5**.
 - **Fable 5.2 isn't used.** When a problem stays stuck, the main session (Opus 5.5) takes it over.
-- Every subagent gets the same instruction: _"Read `DESIGN.md`. Do step N (the MVP cut, if before the MVP). You're done when every item in that step's DoD passes. Don't change `shared/` without flagging it in your report."_
+- Every subagent gets the same instruction: _"Read `TECH_DESIGN.md`. Do step N (the MVP cut, if before the MVP). You're done when every item in that step's DoD passes. Don't change `shared/` without flagging it in your report."_
 - Relative cost, per million tokens in and out: Haiku 5.5 $0.10 / $0.50 · Sonnet 5.5 $2 / $10 · Opus 5.5 $4 / $20. In Claude Code this mostly shows up as how fast the plan's limits are used, not as a bill.
 
 ### Step 0: Set up the repo [MVP]
@@ -335,7 +335,7 @@ Subagents can do the work. Each one starts cold, reads this document and the cod
 **DoD**
 
 - `pnpm i && pnpm check` passes on a fresh clone.
-- `DESIGN.md` is committed.
+- `TECH_DESIGN.md` is committed.
 
 ### Step 1: Shared timetable format and RAPTOR [MVP-lite]
 

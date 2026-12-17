@@ -1,4 +1,4 @@
-// `manifest.json`: the entry point to the data (DESIGN §4). Plain JSON, not gzipped, served
+// `manifest.json`: the entry point to the data (TECH_DESIGN §4). Plain JSON, not gzipped, served
 // next to the data files. The app reads it first and then only uses the paths it lists.
 //
 // - Paths are relative to the manifest's own URL. The app must take them from the manifest and
@@ -10,7 +10,7 @@
 // - `numbering` is the stop numbering id (numbering.ts), equal to meta.numbering, every
 //   timetable's numbering and trails.bin's numbering.
 // - `stopCount`/`routeCount` must equal meta.stops.length / meta.routes.length and every
-//   timetable's stopCount / routeCount (the shared numbering, DESIGN §4).
+//   timetable's stopCount / routeCount (the shared numbering, TECH_DESIGN §4).
 // - `shapes` (shapes.ts) is optional: builds before it have none, and the app then draws
 //   transit legs as straight lines. It is fetched only when a detail view opens.
 import { sha256Hex, utf8Decode, utf8Encode } from './gzip.ts';

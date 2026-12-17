@@ -1,4 +1,4 @@
-// Dev-only evaluation of the trail build against the spike (DESIGN §7), step 3 DoD:
+// Dev-only evaluation of the trail build against the spike (TECH_DESIGN §7), step 3 DoD:
 //   1. counts for all relations and for the spike's own relation set (its Overpass dump);
 //   2. feasible 3–6 h sections from Azrieli, Tel Aviv on the spike's 2026-12-15 timetable,
 //      leave 08:00, home by 23:00, using the shared RAPTOR and sectionTiming();

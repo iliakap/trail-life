@@ -1,4 +1,4 @@
-// Lookup tables worked out when a timetable is loaded (not shipped; DESIGN §5.1):
+// Lookup tables worked out when a timetable is loaded (not shipped; TECH_DESIGN §5.1):
 // the patterns serving each stop, walking transfers between nearby stops, and a spatial grid
 // for finding stops near a point. About 70 ms on a full day.
 import {

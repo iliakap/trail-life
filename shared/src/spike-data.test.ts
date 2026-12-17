@@ -1,4 +1,4 @@
-// Check RAPTOR against the spike's real data for Tuesday 2026-12-15 (DESIGN §7, step 1 DoD).
+// Check RAPTOR against the spike's real data for Tuesday 2026-12-15 (TECH_DESIGN §7, step 1 DoD).
 //
 // The data isn't in the repo: it's `.cache/out/20261215.bin` + `.meta.json`, written by
 // `spike/build-day.ts`. Point SPIKE_DATA_DIR at another folder to use a copy elsewhere. The
@@ -66,7 +66,7 @@ function decodeSpikeTimetable(bytes: Uint8Array, date: number, routeCount: numbe
   } as Timetable;
 }
 
-// What spike/run.ts printed for these places (DESIGN §7): earliest arrival leaving Azrieli at
+// What spike/run.ts printed for these places (TECH_DESIGN §7): earliest arrival leaving Azrieli at
 // 08:00, its lines, and the latest departure home for 23:00 with its lines ('' = a train).
 // Since the tie-break rule (on equal arrival, prefer the later departure from home), the chosen
 // lines can differ from the spike's while the times match (Eilat out: 345 + 390, was 60 + 390).

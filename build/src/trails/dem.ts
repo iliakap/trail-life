@@ -1,4 +1,4 @@
-// SRTM 1 arc-second elevation (DESIGN §3 "Elevation"): 3601 × 3601 big-endian int16 tiles,
+// SRTM 1 arc-second elevation (TECH_DESIGN §3 "Elevation"): 3601 × 3601 big-endian int16 tiles,
 // `<cacheDir>/dem/N{lat}E{lon}.hgt`, uncompressed. Missing tiles are downloaded (gzipped) from
 // the AWS terrain tiles bucket. Israel needs N29–N33 × E034–E035.
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';

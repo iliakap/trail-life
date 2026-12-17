@@ -1,9 +1,9 @@
 {
   "about": [
-    "Well-known hikes with published figures, checked against the built trails.bin.gz by build/src/trails/known-hikes.test.ts (DESIGN step 3 DoD): trail distance within ±10% and climb within ±25% of the published figure.",
+    "Well-known hikes with published figures, checked against the built trails.bin.gz by build/src/trails/known-hikes.test.ts (TECH_DESIGN step 3 DoD): trail distance within ±10% and climb within ±25% of the published figure.",
     "A hike is an OSM route relation (relationId), either whole (no from/to: the piece's length on the ground, one lap for a loop) or the stretch between the trail points nearest to `from` and `to` ([lat, lon], each must be within 500 m of the trail), walked from `from` to `to`.",
     "climbM is the published total ascent in that direction; null when the source gives none. climbChecked: false keeps a published climb on record without checking it; the note says why.",
-    "Published climbs come from hikers' GPS tracks, which count every small rise; the build sums SRTM climb with 3 m hysteresis (DESIGN §6.5), so on routes with many small rises it counts less."
+    "Published climbs come from hikers' GPS tracks, which count every small rise; the build sums SRTM climb with 3 m hysteresis (TECH_DESIGN §6.5), so on routes with many small rises it counts less."
   ],
   "hikes": [
     {
@@ -24,7 +24,7 @@
       "distanceKm": 10.6,
       "climbM": 159,
       "source": "Hiking the Holyland: 'Israel Trail Section 8: Lower Nahal Amud' (Distance: 10.6 km, Ascent: 159m, one way, ending at Hilik's Junction), https://hikingintheholyland.com/2022/11/29/israel-trail-section-8-lower-nahal-amud/",
-      "note": "from: where the trail passes under Road 85 into Nahal Amud (the start of the Nahal Amud relation 5500410); to: Hilik's Junction (OSM node 4908229927). The stretch mostly descends (+4 m to -194 m) with many small rises: the raw SRTM profile every 50 m sums to 168 m, the 3 m hysteresis of DESIGN §6.5 gives 128 m (-20%), 5 m hysteresis gave 100 m (-37%); this hike is why the hysteresis is 3 m."
+      "note": "from: where the trail passes under Road 85 into Nahal Amud (the start of the Nahal Amud relation 5500410); to: Hilik's Junction (OSM node 4908229927). The stretch mostly descends (+4 m to -194 m) with many small rises: the raw SRTM profile every 50 m sums to 168 m, the 3 m hysteresis of TECH_DESIGN §6.5 gives 128 m (-20%), 5 m hysteresis gave 100 m (-37%); this hike is why the hysteresis is 3 m."
     },
     {
       "name": "Jerusalem Trail (whole)",

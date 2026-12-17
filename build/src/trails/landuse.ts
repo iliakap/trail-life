@@ -1,4 +1,4 @@
-// Built-up land and the nature score (DESIGN §6.4).
+// Built-up land and the nature score (TECH_DESIGN §6.4).
 //
 // natureShare of a section = the share of its trail length outside built-up land in OSM
 // (osm.ts readTrailFeatures). A point is on built-up land (BuiltUpLand) when it is inside

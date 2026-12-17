@@ -1,8 +1,8 @@
-// Sampling a line every 50 m and its climb profile (DESIGN §5.2 "Piece", §6.5).
+// Sampling a line every 50 m and its climb profile (TECH_DESIGN §5.2 "Piece", §6.5).
 import { fastMeters, TRAIL_SAMPLE_STEP_M } from '@trail-transit/shared';
 import type { Line } from './join.ts';
 
-/** Elevation changes smaller than this are treated as DEM noise (DESIGN §6.5). */
+/** Elevation changes smaller than this are treated as DEM noise (TECH_DESIGN §6.5). */
 export const CLIMB_HYSTERESIS_M = 3;
 
 export type Sampled = { lat: number[]; lon: number[]; distM: number[] };

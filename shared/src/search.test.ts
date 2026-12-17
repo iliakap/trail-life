@@ -570,7 +570,7 @@ describe('searchRuns', () => {
 });
 
 describe('score and nature', () => {
-  it('scores per DESIGN §6.4', () => {
+  it('scores per TECH_DESIGN §6.4', () => {
     // 240 min hike, desired 270, 30 + 30 min travel, nature 0.5.
     expect(sectionScore(0.5, 240, 270, 30, 30)).toBeCloseTo(0.5 * (240 / 270) * (240 / 300), 12);
     expect(sectionScore(1, 300, 270, 0, 0)).toBe(1);

@@ -1,4 +1,4 @@
-// Built-up land and natureShare (DESIGN §6.4), and generated names from features (§6.3).
+// Built-up land and natureShare (TECH_DESIGN §6.4), and generated names from features (§6.3).
 import { describe, expect, it } from 'vitest';
 import { areaKind, multipolygonProblem, type NamedLine, type NamedPoint } from '../osm.ts';
 import { at, straight } from './fixtures.ts';

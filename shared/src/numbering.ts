@@ -1,4 +1,4 @@
-// The shared stop numbering (DESIGN §4) and its id.
+// The shared stop numbering (TECH_DESIGN §4) and its id.
 //
 // One build run numbers every stop used on any of its days, once:
 // - Stop number s is the index of the stop's GTFS stop_id in the list of those stop_ids sorted

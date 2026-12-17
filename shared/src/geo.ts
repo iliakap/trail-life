@@ -27,7 +27,7 @@ export function fastMeters(lat1: number, lon1: number, lat2: number, lon2: numbe
   return Math.sqrt(dx * dx + dy * dy);
 }
 
-/** Straight-line distance × this = walking distance (DESIGN §5.1, §5.2). */
+/** Straight-line distance × this = walking distance (TECH_DESIGN §5.1, §5.2). */
 export const WALK_DETOUR = 1.3;
 /** Walking speed on the detoured distance, meters per minute (4.5 km/h). */
 export const WALK_METERS_PER_MINUTE = 75;

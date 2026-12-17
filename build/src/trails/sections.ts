@@ -1,4 +1,4 @@
-// Cutting sections between a piece's access points (DESIGN §5.2 "Section").
+// Cutting sections between a piece's access points (TECH_DESIGN §5.2 "Section").
 import { MAX_SECTION_M, MIN_SECTION_M, type Section } from '@trail-transit/shared';
 
 /**
