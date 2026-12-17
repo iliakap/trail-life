@@ -22,7 +22,7 @@ import {
 } from '../osm.ts';
 import { assembleTrails, type AssembleResult, type TrailStats } from './assemble.ts';
 import { Dem, demSource, ensureDemTiles } from './dem.ts';
-import { BuiltUpLand } from './landuse.ts';
+import { BuiltUpLand, LARGE_LANDUSE_KM2 } from './landuse.ts';
 import { NameFeatureIndex } from './names.ts';
 
 export type BuildTrailsOptions = {
@@ -109,16 +109,29 @@ export async function loadTrailInputs(options: {
   return {
     osm,
     dem: new Dem(demDir),
-    builtUp: new BuiltUpLand(features),
+    builtUp: new BuiltUpLand(features, landuseThreshold()),
     nameFeatures: new NameFeatureIndex(features),
     sources: { osm: extract.source, srtm: demSource(demDir) },
   };
+}
+
+/**
+ * The oversized land use threshold (km²): LARGE_LANDUSE_KM2, or TRAIL_LARGE_LANDUSE_KM2 for
+ * tuning it.
+ */
+function landuseThreshold(): number {
+  const v = Number(process.env.TRAIL_LARGE_LANDUSE_KM2);
+  return v > 0 ? v : LARGE_LANDUSE_KM2;
 }
 
 export async function buildTrails(options: BuildTrailsOptions): Promise<BuildTrailsResult> {
   const t0 = performance.now();
   const log = options.log ?? (() => undefined);
   const { osm, dem, builtUp, nameFeatures, sources } = await loadTrailInputs(options);
+  log(
+    `nature: ${String(builtUp.oversized)} built-up land use polygons over ` +
+      `${String(landuseThreshold())} km² treated like place polygons`,
+  );
   log(
     `OSM: ${String(osm.relations.length)} hiking relations; ${String(osm.stats.missingWays)} way members and ` +
       `${String(osm.stats.missingNodes)} nodes outside the extract, ${String(osm.stats.duplicateWays)} repeated ways`,

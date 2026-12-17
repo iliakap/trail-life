@@ -2,7 +2,14 @@
 import { describe, expect, it } from 'vitest';
 import { areaKind, multipolygonProblem, type NamedLine, type NamedPoint } from '../osm.ts';
 import { at, straight } from './fixtures.ts';
-import { BuiltUpIndex, BuiltUpLand, builtUpPrefix, natureShare } from './landuse.ts';
+import {
+  areaKm2,
+  BuiltUpIndex,
+  BuiltUpLand,
+  builtUpPrefix,
+  isOversized,
+  natureShare,
+} from './landuse.ts';
 import { generatedNames, NameFeatureIndex } from './names.ts';
 
 /** A closed ring through [x, y] corners (meters from ORIGIN), flat [lat, lon, …]. */
@@ -83,10 +90,44 @@ describe('BuiltUpLand (green inside towns)', () => {
   });
 });
 
+describe('oversized built-up land use', () => {
+  // A 3 × 3 km residential polygon (9 km²) with a forest in it, and a 1 × 1 km one beside it,
+  // also with a forest.
+  const large = { rings: [square(0, 0, 3000, 3000)], kind: 'landuse' as const };
+  const small = { rings: [square(5000, 0, 6000, 1000)], kind: 'landuse' as const };
+  const builtUp = [large, small];
+  const green = [
+    { rings: [square(1000, 1000, 2000, 2000)] },
+    { rings: [square(5200, 200, 5800, 800)] },
+  ];
+  const inLand = (land: BuiltUpLand, x: number, y: number) => {
+    const p = at(x, y);
+    return land.contains(p.lat, p.lon);
+  };
+  it('measures areas', () => {
+    expect(areaKm2(large)).toBeCloseTo(9, 1);
+    expect(isOversized(large, 5)).toBe(true);
+    expect(isOversized(small, 5)).toBe(false);
+  });
+  it('treats an oversized land use polygon like a place polygon, a normal one as built-up', () => {
+    const land = new BuiltUpLand({ builtUp, green }, 5);
+    expect(land.oversized).toBe(1);
+    expect(inLand(land, 1500, 1500)).toBe(false);
+    expect(inLand(land, 500, 500)).toBe(true);
+    expect(inLand(land, 5500, 500)).toBe(true);
+  });
+  it('keeps every land use polygon built-up under a higher threshold', () => {
+    const land = new BuiltUpLand({ builtUp, green }, 10);
+    expect(land.oversized).toBe(0);
+    expect(inLand(land, 1500, 1500)).toBe(true);
+  });
+});
+
 describe('areaKind', () => {
   it('sorts tags into built-up land use, green land and place polygons', () => {
     expect(areaKind({ landuse: 'residential' })).toBe('landuse');
     expect(areaKind({ landuse: 'forest' })).toBe('green');
+    expect(areaKind({ landuse: 'grass' })).toBeUndefined();
     expect(areaKind({ natural: 'scrub' })).toBe('green');
     expect(areaKind({ leisure: 'nature_reserve' })).toBe('green');
     expect(areaKind({ boundary: 'protected_area' })).toBe('green');

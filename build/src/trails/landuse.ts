@@ -2,9 +2,10 @@
 //
 // natureShare of a section = the share of its trail length outside built-up land in OSM
 // (osm.ts readTrailFeatures). A point is on built-up land (BuiltUpLand) when it is inside
-// landuse=residential|commercial|industrial|retail, or inside a settlement `place` polygon and
-// not on green land there (forest, farmland, scrub, nature reserves, protected areas…; not
-// leisure=park): "green inside towns", decided 2026-12-17. Measured on the piece's 50 m sample
+// landuse=residential|commercial|industrial|retail of normal size, or inside a settlement
+// `place` polygon or an oversized (> LARGE_LANDUSE_KM2) built-up land use polygon and not on
+// green land there (forest, farmland, scrub, nature reserves, protected areas…; not
+// leisure=park or landuse=grass): "green inside towns", decided 2026-12-17. Measured on the piece's 50 m sample
 // points: each point stands for the ~50 m of trail after it, so a section from point lo to
 // point hi counts points lo .. hi−1.
 //
@@ -14,17 +15,99 @@
 // segments in its band.
 import type { BuiltUpArea } from '../osm.ts';
 
-/** Built-up land: built-up land use, or a place polygon away from green land. */
+/**
+ * Built-up land use polygons larger than this are treated like place polygons: green land
+ * inside them counts as nature. Some cities are tagged with one landuse=residential polygon
+ * over the whole municipality, forests and valleys included (Jerusalem's is ~100 km²); a
+ * real residential area is far smaller.
+ */
+export const LARGE_LANDUSE_KM2 = 5;
+
+const KM_PER_DEG_LAT = 111.2;
+
+/**
+ * An area's size in km², estimated by testing a SAMPLE × SAMPLE grid over its bounding box
+ * (good to a few percent for the large areas this is used on).
+ */
+export function areaKm2(area: BuiltUpArea, sample = 40): number {
+  const box = areaBox(area);
+  const kmLat = (box.maxLat - box.minLat) * KM_PER_DEG_LAT;
+  const midLat = (box.minLat + box.maxLat) / 2;
+  const kmLon = (box.maxLon - box.minLon) * KM_PER_DEG_LAT * Math.cos((midLat * Math.PI) / 180);
+  const boxKm2 = kmLat * kmLon;
+  if (!(boxKm2 > 0)) return 0;
+  const index = new BuiltUpIndex([area]);
+  let inside = 0;
+  for (let i = 0; i < sample; i++)
+    for (let j = 0; j < sample; j++)
+      if (
+        index.contains(
+          box.minLat + ((i + 0.5) / sample) * (box.maxLat - box.minLat),
+          box.minLon + ((j + 0.5) / sample) * (box.maxLon - box.minLon),
+        )
+      )
+        inside++;
+  return (boxKm2 * inside) / (sample * sample);
+}
+
+function areaBox(area: BuiltUpArea) {
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  for (const r of area.rings)
+    for (let i = 0; i + 1 < r.length; i += 2) {
+      minLat = Math.min(minLat, r[i] ?? 0);
+      maxLat = Math.max(maxLat, r[i] ?? 0);
+      minLon = Math.min(minLon, r[i + 1] ?? 0);
+      maxLon = Math.max(maxLon, r[i + 1] ?? 0);
+    }
+  return { minLat, maxLat, minLon, maxLon };
+}
+
+/** Is a built-up land use area oversized (over `largeKm2`, LARGE_LANDUSE_KM2 by default)? */
+export function isOversized(area: BuiltUpArea, largeKm2 = LARGE_LANDUSE_KM2): boolean {
+  // Cheap test first: an area can't be larger than its bounding box.
+  const box = areaBox(area);
+  const boxKm2 =
+    (box.maxLat - box.minLat) *
+    KM_PER_DEG_LAT *
+    (box.maxLon - box.minLon) *
+    KM_PER_DEG_LAT *
+    Math.cos((((box.minLat + box.maxLat) / 2) * Math.PI) / 180);
+  return boxKm2 > largeKm2 && areaKm2(area) > largeKm2;
+}
+
+/**
+ * Built-up land: normal-sized built-up land use, or a place polygon or oversized built-up land
+ * use polygon away from green land.
+ */
 export class BuiltUpLand {
   private readonly landuse: BuiltUpIndex;
   private readonly place: BuiltUpIndex;
   private readonly green: BuiltUpIndex;
+  /** How many built-up land use areas were oversized (treated like place polygons). */
+  readonly oversized: number;
 
-  constructor(features: { builtUp: readonly BuiltUpArea[]; green: readonly BuiltUpArea[] }) {
+  constructor(
+    features: { builtUp: readonly BuiltUpArea[]; green: readonly BuiltUpArea[] },
+    largeKm2 = LARGE_LANDUSE_KM2,
+  ) {
     // Areas without a kind (hand-made tests) count as built-up land use.
-    this.landuse = new BuiltUpIndex(features.builtUp.filter((a) => a.kind !== 'place'));
-    this.place = new BuiltUpIndex(features.builtUp.filter((a) => a.kind === 'place'));
+    const landuse: BuiltUpArea[] = [];
+    const place: BuiltUpArea[] = [];
+    let oversized = 0;
+    for (const a of features.builtUp) {
+      if (a.kind === 'place') place.push(a);
+      else if (isOversized(a, largeKm2)) {
+        place.push(a);
+        oversized++;
+      } else landuse.push(a);
+    }
+    this.landuse = new BuiltUpIndex(landuse);
+    this.place = new BuiltUpIndex(place);
     this.green = new BuiltUpIndex(features.green);
+    this.oversized = oversized;
   }
 
   contains(lat: number, lon: number): boolean {

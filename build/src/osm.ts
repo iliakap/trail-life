@@ -365,7 +365,7 @@ export async function readHikingRelations(
 // generated trail names (DESIGN §6.3).
 
 const FEATURES_CACHE_NAME = 'israel-and-palestine-latest.features.json';
-const FEATURES_CACHE_VERSION = 4;
+const FEATURES_CACHE_VERSION = 5;
 
 /** `landuse` values that count as built-up land (DESIGN §6.4). */
 export const BUILT_UP_LANDUSE: ReadonlySet<string> = new Set([
@@ -406,13 +406,13 @@ export type FeatureNames = { name: string; he?: string; en?: string };
 
 /**
  * Green land (DESIGN §6.4 as decided 2026-12-17, "green inside towns"): inside a settlement place
- * polygon, a point on green land counts as nature. leisure=park is not green (city parks such as
- * Yarkon Park stay urban); explicit built-up land use always wins.
+ * polygon (or an oversized built-up land use polygon, see trails/landuse.ts), a point on green
+ * land counts as nature. leisure=park and landuse=grass (lawns) are not green (city parks such as
+ * Yarkon Park stay urban); normal-sized built-up land use always wins.
  */
 export const GREEN_LANDUSE: ReadonlySet<string> = new Set([
   'forest',
   'meadow',
-  'grass',
   'orchard',
   'vineyard',
   'farmland',
@@ -717,16 +717,19 @@ export async function readTrailFeatures(
     }
     add(owner, ringsOf(r.members));
   }
-  // Green land matters only inside settlement place polygons: keep the green areas whose
-  // bounding box meets one's (a coarse grid of the place polygons' boxes).
+  // Green land matters only inside settlement place polygons and oversized built-up land use
+  // (trails/landuse.ts): keep the green areas whose bounding box meets the box of a place
+  // polygon or of a land use polygon with a box over 1 km² (a coarse grid of those boxes).
   const placeCells = new Set<number>();
-  for (const a of builtUp)
-    if (a.kind === 'place') {
-      const b = ringsBox(a.rings);
+  for (const a of builtUp) {
+    const b = ringsBox(a.rings);
+    // 1° of latitude ≈ 111 km; of longitude ≈ 94 km at 32°N.
+    const boxKm2 = (b.maxLat - b.minLat) * 111 * (b.maxLon - b.minLon) * 94;
+    if (a.kind === 'place' || boxKm2 > 1)
       for (let i = Math.floor(b.minLat / 0.05); i <= Math.floor(b.maxLat / 0.05); i++)
         for (let j = Math.floor(b.minLon / 0.05); j <= Math.floor(b.maxLon / 0.05); j++)
           placeCells.add(i * 100_000 + j);
-    }
+  }
   const nearPlaces = green.filter((a) => {
     const b = ringsBox(a.rings);
     for (let i = Math.floor(b.minLat / 0.05); i <= Math.floor(b.maxLat / 0.05); i++)

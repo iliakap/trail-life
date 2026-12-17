@@ -176,7 +176,7 @@ Both Hebrew and English versions are made, from the feature's `name:he` and `nam
 ### 6.4 Ranking and grouping
 
 - **Problem:** in the spike, ranking by hiking time ÷ travel time put trails through cities first (the top result was the Israel National Trail through north Tel Aviv). Long trails also produce thousands of near-identical sections.
-- **Nature score** (worked out in the build): the share of a section's trail length outside built-up land in OSM (`landuse=residential|commercial|industrial|retail`, and settlement `place` polygons except where they are green land: forest, farmland, orchards, scrub, nature reserves, protected areas and the like; city parks stay built-up). Sections under 50% nature are left out by default.
+- **Nature score** (worked out in the build): the share of a section's trail length outside built-up land in OSM. Built-up land is `landuse=residential|commercial|industrial|retail`, plus settlement `place` polygons except where they are green land (forest, farmland, orchards, scrub, nature reserves, protected areas and the like; city parks and lawns stay built-up). A built-up `landuse` polygon over 5 km² is treated like a place polygon: some towns are tagged with one such polygon over the whole municipality, forests and valleys included. Sections under 50% nature are left out by default.
 - **Score (first version):**
   `score = natureShare × min(1, hikeMinutes / desiredHikeMinutes) × hikeMinutes / (hikeMinutes + travelOut + travelBack)`
   To be tuned against real use.
