@@ -21,13 +21,16 @@ import {
   isFavourite,
   loadFavourites,
   loadHome,
+  loadMapCollapsed,
   loadPace,
+  MAP_COLLAPSED_KEY,
   MAX_NAME_LENGTH,
   sameHike,
   type Favourite,
   pacePercent,
   saveFavourites,
   saveHome,
+  saveMapCollapsed,
   savePace,
   snapPace,
   toggleFavourite,
@@ -334,5 +337,27 @@ describe('overlap on a loop', () => {
 
   it('a line does not wrap', () => {
     expect(stretchOverlap(line(9000, 11_000), line(200, 800))).toBe(0);
+  });
+});
+
+describe('map strip collapsed', () => {
+  it('is shown by default, remembers a hide, and forgets it when shown again', () => {
+    const store = fakeStore();
+    expect(loadMapCollapsed(store)).toBe(false);
+    saveMapCollapsed(true, store);
+    expect(store.data.get(MAP_COLLAPSED_KEY)).toBe('true');
+    expect(loadMapCollapsed(store)).toBe(true);
+    saveMapCollapsed(false, store);
+    expect(store.data.has(MAP_COLLAPSED_KEY)).toBe(false);
+    expect(loadMapCollapsed(store)).toBe(false);
+  });
+
+  it('tolerates foreign values and blocked storage', () => {
+    expect(loadMapCollapsed(fakeStore({ [MAP_COLLAPSED_KEY]: '"yes"' }))).toBe(false);
+    expect(loadMapCollapsed(fakeStore({ [MAP_COLLAPSED_KEY]: '{' }))).toBe(false);
+    expect(loadMapCollapsed(throwingStore)).toBe(false);
+    expect(() => {
+      saveMapCollapsed(true, throwingStore);
+    }).not.toThrow();
   });
 });

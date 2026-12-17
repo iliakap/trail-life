@@ -11,6 +11,7 @@ import { useSectionGeometry } from './useGeometry.ts';
 import { Warnings } from './Warnings.tsx';
 import { StarButton } from './Favourites.tsx';
 import { isFavourite, type Favourite } from './personal.ts';
+import type { HoverChannel } from './browse.ts';
 import { TrailName } from './TrailName.tsx';
 
 /** Below this the margin reads as "to spare"; above it, as time "until the last ride". */
@@ -52,12 +53,14 @@ function Hit({
   result,
   client,
   favourites,
+  hover,
   onOpen,
   onToggleFavourite,
 }: {
   hit: SearchHit;
-  /** Open in the detail pane beside the list (wide screens). */
+  /** Open in the detail pane beside the list (wide screens), or its pin tapped on the map. */
   selected: boolean;
+  hover: HoverChannel | undefined;
   result: SearchResult;
   client: DataClient | undefined;
   favourites: readonly Favourite[];
@@ -74,8 +77,21 @@ function Hit({
       open();
     }
   };
+  const enter = () => {
+    hover?.set(h.section);
+  };
+  const leave = () => {
+    if (hover?.get() === h.section) hover.set(undefined);
+  };
   return (
-    <li className={selected ? 'hit card selected' : 'hit card'}>
+    <li
+      className={selected ? 'hit card selected' : 'hit card'}
+      data-section={h.section}
+      onMouseEnter={enter}
+      onMouseLeave={leave}
+      onFocus={enter}
+      onBlur={leave}
+    >
       <div
         className="hit-card"
         role="button"
@@ -142,12 +158,22 @@ function relaxationText(r: Relaxation): string {
   }
 }
 
-function Empty({ result }: { result: SearchResult }) {
+function Empty({
+  result,
+  areaTransport,
+}: {
+  result: SearchResult;
+  areaTransport: number | undefined;
+}) {
   const helpful = (result.relaxations ?? []).filter((r) => r.trails > 0);
   return (
     <div className="empty card" data-testid="empty">
       <Icon name="hike" className="empty-icon" />
-      <p className="empty-title">{t('results.empty')}</p>
+      <p className="empty-title">
+        {areaTransport === undefined
+          ? t('results.empty')
+          : t('results.emptyArea', { d: duration(areaTransport) })}
+      </p>
       {weekdayOf(result.date) === 6 && <p className="hint warn">{t('results.saturday')}</p>}
       {helpful.length > 0 ? (
         <ul className="relax">
@@ -202,6 +228,10 @@ export function ResultsLoading() {
 export function Results({
   result,
   openSection,
+  pinned,
+  areaTransport,
+  stale = false,
+  hover,
   client,
   favourites,
   onOpen,
@@ -210,6 +240,14 @@ export function Results({
   result: SearchResult;
   /** The section open in the detail view, if any. */
   openSection: number | undefined;
+  /** The section whose pin is tapped on the browse map, if any. */
+  pinned?: number | undefined;
+  /** With a map area set: the transport limit searched (the empty state names both). */
+  areaTransport?: number | undefined;
+  /** An older answer, shown while the search for a new map area runs. */
+  stale?: boolean;
+  /** Tells the browse map which card is under the pointer. */
+  hover?: HoverChannel | undefined;
   /** For the thumbnails' geometry. */
   client: DataClient | undefined;
   favourites: readonly Favourite[];
@@ -224,13 +262,13 @@ export function Results({
       </p>
     );
   return (
-    <section className="results" aria-live="polite">
+    <section className={stale ? 'results stale' : 'results'} aria-live="polite" aria-busy={stale}>
       <div className="results-head">
         <h2>{tp('results.title', result.hits.length)}</h2>
         {result.hits.length > 0 && <span className="results-sort">{t('results.sortNote')}</span>}
       </div>
       {result.hits.length === 0 ? (
-        <Empty result={result} />
+        <Empty result={result} areaTransport={areaTransport} />
       ) : (
         <>
           <ol className="hits">
@@ -239,10 +277,12 @@ export function Results({
                 key={h.section}
                 hit={h}
                 selected={
-                  openSection !== undefined &&
-                  (h.section === openSection ||
-                    h.otherOptions.some((o) => o.section === openSection))
+                  openSection !== undefined
+                    ? h.section === openSection ||
+                      h.otherOptions.some((o) => o.section === openSection)
+                    : h.section === pinned
                 }
+                hover={hover}
                 result={result}
                 client={client}
                 favourites={favourites}

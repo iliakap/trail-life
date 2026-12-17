@@ -1,52 +1,12 @@
-// The detail view's map (MapLibre GL). Loaded lazily (Detail.tsx), so the main bundle doesn't
-// carry it. OpenTopoMap raster tiles: terrain and marked trails, no prefetching, normal
-// browser caching (tile usage policy: https://operations.osmfoundation.org/policies/tiles/ and
-// https://opentopomap.org).
-import * as maplibregl from 'maplibre-gl';
-import type { GeoJSONSource, StyleSpecification } from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+// The detail view's map (MapLibre GL, set up in mapBase.ts). Loaded lazily (Detail.tsx), so the
+// main bundle doesn't carry it.
+import type { GeoJSONSource } from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n.ts';
 import type { RideShape, SearchHit, SectionGeometry } from '../protocol.ts';
 import { COLOURS, trailColours } from './colours.ts';
 import { mapPaths, mapRides, type LatLon, type MapPaths } from './detail.ts';
-
-// The library finds its worker next to its own file, which a bundle doesn't keep: name it.
-maplibregl.setWorkerUrl(workerUrl);
-
-export const TILE_ATTRIBUTION =
-  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>, SRTM | Map style: © <a href="https://opentopomap.org" target="_blank" rel="noopener noreferrer">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener noreferrer">CC-BY-SA</a>)';
-
-const STYLE: StyleSpecification = {
-  version: 8,
-  sources: {
-    topo: {
-      type: 'raster',
-      tiles: [
-        'https://a.tile.opentopomap.org/{z}/{x}/{y}.png',
-        'https://b.tile.opentopomap.org/{z}/{x}/{y}.png',
-        'https://c.tile.opentopomap.org/{z}/{x}/{y}.png',
-      ],
-      tileSize: 256,
-      maxzoom: 17,
-      attribution: TILE_ATTRIBUTION,
-    },
-  },
-  layers: [
-    {
-      id: 'topo',
-      type: 'raster',
-      source: 'topo',
-      // A quieter base, so the hike and its legs read over the topo map's roads.
-      paint: {
-        'raster-saturation': -0.7,
-        'raster-contrast': -0.15,
-        'raster-brightness-min': 0.12,
-      },
-    },
-  ],
-};
+import { createTopoMap, maplibregl } from './mapBase.ts';
 
 export { COLOURS, trailColours };
 
@@ -128,24 +88,15 @@ export default function MapView({ hit, geometry, origin, rideShapes }: MapViewPr
     const bounds = new maplibregl.LngLatBounds();
     for (const c of [...line, ...paths.walkIn, ...paths.walkOut]) bounds.extend(lonLat(c));
 
-    let map: maplibregl.Map;
-    try {
-      map = new maplibregl.Map({
-        container,
-        style: STYLE,
-        bounds,
-        fitBoundsOptions: { padding: 36, maxZoom: 16, animate: false },
-        maxZoom: 17,
-        attributionControl: { compact: false },
-        cooperativeGestures: true,
-        dragRotate: false,
-        pitchWithRotate: false,
-      });
-    } catch {
+    const map = createTopoMap({
+      container,
+      bounds,
+      fitBoundsOptions: { padding: 36, maxZoom: 16, animate: false },
+    });
+    if (!map) {
       setFailed(true);
       return;
     }
-    map.touchZoomRotate.disableRotation();
     if (import.meta.env.DEV) Object.assign(window, { __trailTransitMap: map });
     const state = { map, paths, loaded: false };
     live.current = state;
