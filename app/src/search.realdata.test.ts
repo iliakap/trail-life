@@ -110,7 +110,8 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
       expect(new Set(r.hits.map((h) => h.relationId)).size).toBe(r.hits.length);
       // Mostly built-up sections stay out of the top 10 (DESIGN §6.4); with natureShare from
       // the build they're left out altogether.
-      for (const h of r.hits.slice(0, 10)) expect(h.natureShare, h.name).toBeGreaterThan(0.5);
+      for (const h of r.hits.slice(0, 10))
+        expect(h.natureShare, h.name).toBeGreaterThanOrEqual(MIN_NATURE_SHARE);
       if (context(weekday).trails.natureFromLandUse)
         for (const h of r.hits)
           expect(h.natureShare, h.name).toBeGreaterThanOrEqual(MIN_NATURE_SHARE);
