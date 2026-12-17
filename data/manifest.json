@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "builtAt": "2026-12-17T04:50:21Z",
+  "sources": {
+    "gtfs": {
+      "url": "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip",
+      "fetchedAt": "2026-12-16T13:16:02.395Z",
+      "sha256": "2cbbd7777ecca46c749be7dc3fc1ff62ac3e543f766c3ca3a8a2438064df70b4",
+      "updatedAt": "2026-12-15T17:33:12.000Z"
+    },
+    "osm": {
+      "url": "https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf",
+      "fetchedAt": "2026-12-16T13:31:08.228Z"
+    },
+    "srtm": {
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+      "fetchedAt": "2026-12-14T13:13:08.529Z"
+    }
+  },
+  "numbering": "f14be1e9511b7dc0",
+  "stopCount": 30828,
+  "routeCount": 7724,
+  "days": [
+    {
+      "date": "2026-12-17",
+      "file": {
+        "path": "tt-20261217.bin.gz",
+        "sha256": "7aee457d86b01d4f74049f87fd37e7598f02db5cbe656e2a2bcb2d6903006a0f",
+        "bytes": 3987409
+      }
+    },
+    {
+      "date": "2026-12-18",
+      "file": {
+        "path": "tt-20261218.bin.gz",
+        "sha256": "f1ae3184ac8c8f5a6ce435c40aa8c392aae099f01c6ee16a7a358115f6ca0f40",
+        "bytes": 2091946
+      }
+    },
+    {
+      "date": "2026-12-19",
+      "file": {
+        "path": "tt-20261219.bin.gz",
+        "sha256": "3dd0c2e55c0aafa4f14e4b8f944cb9c83b108105528aa7f47e6da2291259e090",
+        "bytes": 1109026
+      }
+    },
+    {
+      "date": "2026-12-20",
+      "file": {
+        "path": "tt-20261220.bin.gz",
+        "sha256": "88c61c212bd90e24e7e4aa00e5779864499e4d3b8b46c230ab3155dc238c7304",
+        "bytes": 4017596
+      }
+    },
+    {
+      "date": "2026-12-21",
+      "file": {
+        "path": "tt-20261221.bin.gz",
+        "sha256": "ad662cfeac405bfcfeed20be95cad332b7900346cdd3cb63cdcb6a8f1be3d231",
+        "bytes": 3995474
+      }
+    },
+    {
+      "date": "2026-12-22",
+      "file": {
+        "path": "tt-20261222.bin.gz",
+        "sha256": "02ccf08b11954d9088156a90024f62ceb2ecb4b7a9f7e3cb28d575c6db830d85",
+        "bytes": 3995913
+      }
+    },
+    {
+      "date": "2026-12-23",
+      "file": {
+        "path": "tt-20261223.bin.gz",
+        "sha256": "43e20cfa6f4fc0de49eacf0df758e1487a5b07576b21f79a75f5c8c656769071",
+        "bytes": 3996614
+      }
+    },
+    {
+      "date": "2026-12-24",
+      "file": {
+        "path": "tt-20261224.bin.gz",
+        "sha256": "b87f115a498facf149846398b6bad424fb3a75b233b93e4e2e818ea8c3f33fb0",
+        "bytes": 3985244
+      }
+    },
+    {
+      "date": "2026-12-25",
+      "file": {
+        "path": "tt-20261225.bin.gz",
+        "sha256": "cf7178b0eb63e832ea404a4c797f54b5b4b284b746f41417679b9c568745b31d",
+        "bytes": 2103335
+      }
+    },
+    {
+      "date": "2026-12-26",
+      "file": {
+        "path": "tt-20261226.bin.gz",
+        "sha256": "4ed006a559bc6f9945d02d0d6b623cad8ad88fc7e17e41181b7741050dcc2939",
+        "bytes": 1109127
+      }
+    },
+    {
+      "date": "2026-12-27",
+      "file": {
+        "path": "tt-20261227.bin.gz",
+        "sha256": "10e80b2eae1f9d05f89ec0fdbb73340a9a0d9193d823b9e3df9418cd59186d38",
+        "bytes": 4089081
+      }
+    },
+    {
+      "date": "2026-12-28",
+      "file": {
+        "path": "tt-20261228.bin.gz",
+        "sha256": "97048d8e2e03304e381e657da6e7d223e5598a84af3c9a07c266c863fecafca1",
+        "bytes": 4045887
+      }
+    },
+    {
+      "date": "2026-12-29",
+      "file": {
+        "path": "tt-20261229.bin.gz",
+        "sha256": "69ab80d9972ec393742f8ac80be3818dfce49c2b110277487f168c192c6c7d3a",
+        "bytes": 4049887
+      }
+    },
+    {
+      "date": "2026-12-30",
+      "file": {
+        "path": "tt-20261230.bin.gz",
+        "sha256": "16eefea5f7d44f104e6249f736bda2da15c14adaf18c26d3f0a216ab2a2114ec",
+        "bytes": 4051815
+      }
+    }
+  ],
+  "meta": {
+    "path": "meta.json.gz",
+    "sha256": "9489e9eedea62009a5ccf5bf7a26a1698823b8e1064d645575c8000481dfded6",
+    "bytes": 1315673
+  },
+  "shapes": {
+    "path": "shapes.bin.gz",
+    "sha256": "1f2e754b95959b8736761e29ccd1a8ccf82cf05943b98f16956a0dca0609976e",
+    "bytes": 926066
+  },
+  "trails": {
+    "path": "trails.bin.gz",
+    "sha256": "8f59d0f8b80010867283ef38544a01f2be717df67e144e9b6377bf003357174a",
+    "bytes": 609737
+  }
+}
