@@ -6,14 +6,16 @@ import type { Manifest } from './manifest.ts';
 import type { Meta } from './meta.ts';
 import type { Timetable } from './timetable.ts';
 import { dateNumberToIso } from './time.ts';
+import type { Shapes } from './shapes.ts';
 import type { Trails } from './trails.ts';
 
-/** Problems with using these files together; empty when they agree. Any of the last three may be left out. */
+/** Problems with using these files together; empty when they agree. Any but the manifest may be left out. */
 export function checkDataset(
   manifest: Manifest,
   meta?: Meta,
   trails?: Trails,
   day?: Timetable,
+  shapes?: Shapes,
 ): string[] {
   const problems: string[] = [];
   const numbering = (what: string, id: string) => {
@@ -36,6 +38,10 @@ export function checkDataset(
   if (trails) {
     numbering('trails', trails.numbering);
     stops('trails', trails.stopCount);
+  }
+  if (shapes) {
+    numbering('shapes', shapes.numbering);
+    stops('shapes', shapes.stopCount);
   }
   if (day) {
     const iso = dateNumberToIso(day.date);

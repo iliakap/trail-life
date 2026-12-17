@@ -8,7 +8,7 @@ function isFileRef(x: unknown): x is FileRef {
 }
 
 /**
- * The URLs the manifest names: meta, trails and every day file, versioned as the loader asks for
+ * The URLs the manifest names: meta, trails, shapes and every day file, versioned as the loader asks for
  * them (dataFileUrl). Anything else in the data cache is stale: an older build, or a day that
  * has dropped out of the manifest. Throws if the JSON is not a manifest.
  */
@@ -18,6 +18,7 @@ export function manifestDataUrls(manifestUrl: string, manifest: unknown): Set<st
   if (!isFileRef(m.meta) || !Array.isArray(m.days)) throw new Error('not a manifest');
   const refs: FileRef[] = [m.meta];
   if (isFileRef(m.trails)) refs.push(m.trails);
+  if (isFileRef(m.shapes)) refs.push(m.shapes);
   for (const d of m.days as unknown[]) {
     const file = (d as { file?: unknown } | null)?.file;
     if (isFileRef(file)) refs.push(file);

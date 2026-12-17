@@ -25,6 +25,7 @@ export const GTFS_FILES = [
   'trips.txt',
   'stop_times.txt',
   'translations.txt',
+  'shapes.txt',
 ] as const;
 
 export type GtfsSource = {

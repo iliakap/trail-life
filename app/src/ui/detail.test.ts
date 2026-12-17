@@ -13,7 +13,14 @@ import { describe, expect, it } from 'vitest';
 import { dataDir, loadSearchContext, readManifest } from '../../scripts/node-data.ts';
 import { sectionGeometry } from '../loader/geometry.ts';
 import type { SearchLeg, SearchPlace } from '../protocol.ts';
-import { detailModel, googleMapsLink, mapPaths, modelProblems, type LatLon } from './detail.ts';
+import {
+  detailModel,
+  googleMapsLink,
+  mapPaths,
+  mapRides,
+  modelProblems,
+  type LatLon,
+} from './detail.ts';
 
 const stop = (n: number): SearchStop => ({
   stop: n,
@@ -43,6 +50,9 @@ const ride = (a: number, b: number, dep: number, arr: number): SearchLeg => ({
   departure: dep,
   arrival: arr,
   stopCount: 5,
+  pattern: 7,
+  fromPos: 0,
+  toPos: 5,
 });
 
 function hit(): SearchHit {
@@ -92,22 +102,37 @@ describe('detailModel (synthetic hit)', () => {
     expect(modelProblems(detailModel(h2)).join()).toContain('before');
   });
 
-  it("draws the way out and back through the legs' stops, and the walks", () => {
+  it('draws each ride from stop to stop, and the walks apart', () => {
     const coords = new Map<number, LatLon>([
       [1, [32, 34]],
       [2, [32.1, 34.1]],
       [3, [32.2, 34.2]],
     ]);
     const p = mapPaths(hit(), [31.9, 33.9], coords, [32.11, 34.11], [32.19, 34.19]);
-    expect(p.out).toEqual([
-      [31.9, 33.9],
-      [32, 34],
-      [32.1, 34.1],
+    // Each ride straight from stop to stop; walks (from home, home) apart from the rides.
+    expect(p.rides).toEqual([
+      [
+        [32, 34],
+        [32.1, 34.1],
+      ],
+      [
+        [32.2, 34.2],
+        [32, 34],
+      ],
     ]);
-    expect(p.back).toEqual([
-      [32.2, 34.2],
-      [32, 34],
-      [31.9, 33.9],
+    expect(p.walks).toEqual([
+      [
+        [31.9, 33.9],
+        [32, 34],
+      ],
+      [
+        [32, 34],
+        [31.9, 33.9],
+      ],
+    ]);
+    expect(mapRides(hit()).map((l) => [l.from.stop, l.to.stop])).toEqual([
+      [1, 2],
+      [3, 1],
     ]);
     expect(p.walkIn).toEqual([
       [32.1, 34.1],

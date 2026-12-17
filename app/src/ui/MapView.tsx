@@ -3,13 +3,13 @@
 // browser caching (tile usage policy: https://operations.osmfoundation.org/policies/tiles/ and
 // https://opentopomap.org).
 import * as maplibregl from 'maplibre-gl';
-import type { StyleSpecification } from 'maplibre-gl';
+import type { GeoJSONSource, StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n.ts';
-import type { SearchHit, SectionGeometry } from '../protocol.ts';
-import { mapPaths, type LatLon } from './detail.ts';
+import type { RideShape, SearchHit, SectionGeometry } from '../protocol.ts';
+import { mapPaths, mapRides, type LatLon, type MapPaths } from './detail.ts';
 
 // The library finds its worker next to its own file, which a bundle doesn't keep: name it.
 maplibregl.setWorkerUrl(workerUrl);
@@ -72,15 +72,48 @@ function marker(label: string, className: string, offset: [number, number]) {
   return { el, offset };
 }
 
+/**
+ * The rides' lines: along the route shape when `shapes` has one for the ride (same order as
+ * paths.rides), else straight from stop to stop.
+ */
+function rideLines(rides: MapPaths['rides'], shapes: readonly (RideShape | null)[] | undefined) {
+  return rides.map((straight, i) => {
+    const s = shapes?.[i];
+    if (!s || s.line.length < 4) return straight;
+    const line: LatLon[] = [];
+    for (let k = 0; k + 1 < s.line.length; k += 2)
+      line.push([s.line[k] ?? NaN, s.line[k + 1] ?? NaN]);
+    return line;
+  });
+}
+
+/** "shaped:N partly:N straight:N" over the rides (a data attribute, for checks). */
+function rideCounts(n: number, shapes: readonly (RideShape | null)[] | undefined): string {
+  let shaped = 0;
+  let partly = 0;
+  for (let i = 0; i < n; i++) {
+    const s = shapes?.[i];
+    if (s && s.shaped > 0 && s.straight === 0) shaped++;
+    else if (s && s.shaped > 0) partly++;
+  }
+  return `shaped:${String(shaped)} partly:${String(partly)} straight:${String(n - shaped - partly)}`;
+}
+
 export type MapViewProps = {
   hit: SearchHit;
   geometry: SectionGeometry;
   origin: LatLon;
+  /** The rides along their route shapes (DataClient.rideShapes), once they have arrived. */
+  rideShapes?: readonly (RideShape | null)[] | undefined;
 };
 
-export default function MapView({ hit, geometry, origin }: MapViewProps) {
+export default function MapView({ hit, geometry, origin, rideShapes }: MapViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
+  // The map and its paths, for swapping the ride lines in when the shapes arrive.
+  const live = useRef<{ map: maplibregl.Map; paths: MapPaths; loaded: boolean } | null>(null);
+  const shapesNow = useRef(rideShapes);
+  shapesNow.current = rideShapes;
 
   useEffect(() => {
     const container = box.current;
@@ -118,16 +151,20 @@ export default function MapView({ hit, geometry, origin }: MapViewProps) {
     }
     map.touchZoomRotate.disableRotation();
     if (import.meta.env.DEV) Object.assign(window, { __trailTransitMap: map });
+    const state = { map, paths, loaded: false };
+    live.current = state;
 
     const markers: maplibregl.Marker[] = [];
     map.on('load', () => {
+      state.loaded = true;
       map.addSource('transit', {
         type: 'geojson',
-        data: collection([feature(paths.out), feature(paths.back)]),
+        data: collection(rideLines(paths.rides, shapesNow.current).map((l) => feature(l))),
       });
+      // Walks stay straight: from home, transfers, and between the stops and the trail.
       map.addSource('walks', {
         type: 'geojson',
-        data: collection([feature(paths.walkIn), feature(paths.walkOut)]),
+        data: collection([...paths.walks, paths.walkIn, paths.walkOut].map((l) => feature(l))),
       });
       map.addSource('section', { type: 'geojson', data: collection([feature(line)]) });
       map.addSource('stops', {
@@ -147,7 +184,7 @@ export default function MapView({ hit, geometry, origin }: MapViewProps) {
         type: 'line',
         source: 'transit',
         layout: round,
-        paint: { 'line-color': '#546e7a', 'line-width': 2, 'line-opacity': 0.7 },
+        paint: { 'line-color': '#455a64', 'line-width': 3, 'line-opacity': 0.75 },
       });
       map.addLayer({
         id: 'walks',
@@ -195,15 +232,33 @@ export default function MapView({ hit, geometry, origin }: MapViewProps) {
       }
     });
     return () => {
+      live.current = null;
       for (const m of markers) m.remove();
       map.remove();
     };
   }, [hit, geometry, origin]);
 
+  // The shapes usually arrive after the map: swap the straight ride lines for them.
+  useEffect(() => {
+    const state = live.current;
+    if (!state?.loaded) return;
+    const source = state.map.getSource<GeoJSONSource>('transit');
+    void source?.setData(
+      collection(rideLines(state.paths.rides, rideShapes).map((l) => feature(l))),
+    );
+  }, [rideShapes]);
+
   if (failed) return <p className="hint">{t('map.unsupported')}</p>;
   return (
     <>
-      <div ref={box} className="map" role="img" aria-label={t('map.label')} data-testid="map" />
+      <div
+        ref={box}
+        className="map"
+        role="img"
+        aria-label={t('map.label')}
+        data-testid="map"
+        data-rides={rideCounts(mapRides(hit).length, rideShapes)}
+      />
       <ul className="map-legend" aria-hidden="true">
         <li>
           <span className="map-marker start">A</span> {t('map.start')}
