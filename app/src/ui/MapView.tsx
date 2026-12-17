@@ -257,6 +257,7 @@ export default function MapView({ hit, geometry, origin, rideShapes }: MapViewPr
         role="img"
         aria-label={t('map.label')}
         data-testid="map"
+        data-shapes={rideShapes ? 'ready' : 'pending'}
         data-rides={rideCounts(mapRides(hit).length, rideShapes)}
       />
       <ul className="map-legend" aria-hidden="true">
