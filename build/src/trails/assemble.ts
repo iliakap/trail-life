@@ -119,6 +119,8 @@ export type TrailStats = {
   generatedNames: number;
   /** Shipped pieces by the recipe step that named them ('osm': a real name), DESIGN §6.3. */
   nameLevels: Record<NameLevel, number>;
+  /** The same for the English names (their recipe uses only features with name:en). */
+  nameLevelsEn: Record<NameLevel, number>;
   /** Shipped sections by natureShare (all 0 without land use). */
   natureSections: { under50: number; under80: number; atLeast80: number };
   shipped: { pieces: number; accessPoints: number; sections: number; points: number };
@@ -165,6 +167,7 @@ export function assembleTrails(
     maxStopsInReach: 0,
     generatedNames: 0,
     nameLevels: { osm: 0, stream: 0, peak: 0, settlement: 0, ref: 0 },
+    nameLevelsEn: { osm: 0, stream: 0, peak: 0, settlement: 0, ref: 0 },
     natureSections: { under50: 0, under80: 0, atLeast80: 0 },
     shipped: { pieces: 0, accessPoints: 0, sections: 0, points: 0 },
   };
@@ -300,7 +303,8 @@ export function assembleTrails(
         sections.push(out);
       }
       // Generated names from the features along the piece (one lap for a loop).
-      const { level, ...names } =
+      const plainLevel = relationNames.nameGenerated ? ('ref' as const) : ('osm' as const);
+      const { level, levelEn, ...names } =
         relationNames.nameGenerated && options.nameFeatures
           ? generatedNames(
               colour,
@@ -309,11 +313,9 @@ export function assembleTrails(
               lon.slice(0, m),
               options.nameFeatures,
             )
-          : {
-              ...relationNames,
-              level: relationNames.nameGenerated ? ('ref' as const) : ('osm' as const),
-            };
+          : { ...relationNames, level: plainLevel, levelEn: plainLevel };
       stats.nameLevels[level]++;
+      stats.nameLevelsEn[levelEn]++;
       if (names.nameGenerated) stats.generatedNames++;
       pieces.push({
         relationId: rel.id,

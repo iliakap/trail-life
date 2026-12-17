@@ -134,10 +134,11 @@ export async function buildTrails(options: BuildTrailsOptions): Promise<BuildTra
       ...(options.stopDepartures === undefined ? {} : { stopDepartures: options.stopDepartures }),
     },
   );
-  const { nameLevels: nl, natureSections: ns } = result.stats;
+  const { nameLevels: nl, nameLevelsEn: ne, natureSections: ns } = result.stats;
   log(
     `trails: names ${String(nl.osm)} from OSM, generated ${String(nl.stream)} stream/valley, ` +
-      `${String(nl.peak)} peak/viewpoint, ${String(nl.settlement)} settlement, ${String(nl.ref)} ref; ` +
+      `${String(nl.peak)} peak/viewpoint, ${String(nl.settlement)} settlement, ${String(nl.ref)} ref ` +
+      `(English: ${String(ne.stream)}, ${String(ne.peak)}, ${String(ne.settlement)}, ${String(ne.ref)}); ` +
       `sections by natureShare: ${String(ns.under50)} < 0.5, ${String(ns.under80)} < 0.8, ${String(ns.atLeast80)} ≥ 0.8`,
   );
   const problems = checkTrails(result.trails);

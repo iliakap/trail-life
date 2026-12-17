@@ -1,6 +1,6 @@
 // Built-up land and natureShare (DESIGN §6.4), and generated names from features (§6.3).
 import { describe, expect, it } from 'vitest';
-import type { NamedLine, NamedPoint } from '../osm.ts';
+import { multipolygonProblem, type NamedLine, type NamedPoint } from '../osm.ts';
 import { at, straight } from './fixtures.ts';
 import { BuiltUpIndex, builtUpPrefix, natureShare } from './landuse.ts';
 import { generatedNames, NameFeatureIndex } from './names.ts';
@@ -56,6 +56,32 @@ describe('BuiltUpIndex', () => {
   });
 });
 
+describe('multipolygonProblem', () => {
+  const has = (id: number) => id < 100;
+  it('accepts members that close into rings, with an outer', () => {
+    const ok = [
+      { role: 'outer', refs: [1, 2, 3] },
+      { role: 'outer', refs: [3, 4, 1] },
+      { role: 'inner', refs: [5, 6, 7, 5] },
+    ];
+    expect(multipolygonProblem(ok, has)).toBeUndefined();
+  });
+  it('rejects missing members or nodes, no outer, and open rings', () => {
+    expect(multipolygonProblem([{ role: 'outer', refs: undefined }], has)).toBe('missing');
+    expect(multipolygonProblem([{ role: 'outer', refs: [1, 200, 1] }], has)).toBe('missing');
+    expect(multipolygonProblem([{ role: 'inner', refs: [1, 2, 3, 1] }], has)).toBe('noOuter');
+    expect(
+      multipolygonProblem(
+        [
+          { role: 'outer', refs: [1, 2, 3] },
+          { role: 'outer', refs: [3, 4, 5] },
+        ],
+        has,
+      ),
+    ).toBe('open');
+  });
+});
+
 describe('natureShare', () => {
   it('is the share of the stretch outside built-up land, in whole percent', () => {
     // A 5 km line east, every 50 m; built-up from 1 km to 2 km.
@@ -105,20 +131,48 @@ describe('generated names', () => {
       nameEn: 'Red trail · Nahal Kziv',
       nameEnGenerated: true,
       level: 'stream',
+      levelEn: 'stream',
     });
   });
 
-  it('2. else the nearest peak or viewpoint within 1 km; English falls back to name', () => {
+  it('2. else the nearest peak or viewpoint within 1 km', () => {
     const points = [
       point('peak', 2500, 900, 'הר רחוק', 'Far Mountain'),
       point('viewpoint', 4000, -300, 'מצפור'),
       point('settlement', 100, 10, 'כפר'),
     ];
+    // The English recipe uses only features with a (Latin) name:en: here a farther peak.
     expect(make([streamAlong(100, 0, 1000, 'נחל קצר')], points)).toMatchObject({
       name: 'שביל אדום · מצפור',
-      nameEn: 'Red trail · מצפור',
+      nameEn: 'Red trail · Far Mountain',
       level: 'peak',
+      levelEn: 'peak',
     });
+  });
+
+  it('runs the English recipe on English names only, down to the plain colour', () => {
+    const lines = [streamAlong(100, 0, 5000, 'נחל כזיב', 'נחל כזיב')]; // name:en in Hebrew
+    const points = [
+      point('peak', 100, 100, 'הר'),
+      point('settlement', 2500, -3000, 'צור הדסה', 'Tzur Hadassah'),
+    ];
+    expect(make(lines, points)).toMatchObject({
+      name: 'שביל אדום · נחל כזיב',
+      nameEn: 'Red trail near Tzur Hadassah',
+      levelEn: 'settlement',
+    });
+    const none = generatedNames(
+      'red',
+      '',
+      piece.lat,
+      piece.lon,
+      new NameFeatureIndex({ lines, points: [point('peak', 100, 100, 'הר')] }),
+    );
+    expect([none.name, none.nameEn, none.levelEn]).toEqual([
+      'שביל אדום · נחל כזיב',
+      'Red trail',
+      'ref',
+    ]);
   });
 
   it('3. else the nearest settlement within 10 km; 4. else the ref', () => {

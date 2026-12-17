@@ -10,8 +10,10 @@
 //     2. "<Colour> trail · <peak or viewpoint>": the nearest named one within PEAK_NEAR_M;
 //     3. "<Colour> trail near <settlement>": the nearest settlement within SETTLEMENT_NEAR_M;
 //     4. "<Colour> trail #<ref>" (fallbackTrailName), also when no features are given.
-//   The Hebrew name uses the feature's `name:he`, the English one its `name:en`, each falling
-//   back to `name`. Every generated name starts with fallbackTrailName(colour, "").
+//   The Hebrew name uses the feature's `name:he`, falling back to `name`. The English name runs
+//   the recipe again over only the features with a Latin-script `name:en` (no transliteration),
+//   ending at "<Colour> trail #<ref>" or "<Colour> trail", so it may name a different feature
+//   than the Hebrew one. Every generated name starts with fallbackTrailName(colour, "").
 import { fallbackTrailName, type TrailPiece } from '@trail-transit/shared';
 import type { FeatureNames, NamedLine, NamedPoint } from '../osm.ts';
 
@@ -187,9 +189,14 @@ export class NameFeatureIndex {
    * Recipe step 1: the stream or valley within STREAM_NEAR_M of the most points, if that's at
    * least STREAM_MIN_SHARE of them (ties: the smaller mean distance over those points).
    */
-  streamAlong(lat: ArrayLike<number>, lon: ArrayLike<number>): FeatureNames | undefined {
+  streamAlong(
+    lat: ArrayLike<number>,
+    lon: ArrayLike<number>,
+    use: (f: FeatureNames) => boolean = () => true,
+  ): FeatureNames | undefined {
     const n = lat.length;
     if (n === 0) return undefined;
+    const usable = this.lineNames.map(use);
     const count = new Map<number, number>();
     const sum = new Map<number, number>();
     const nearest = new Map<number, number>();
@@ -214,6 +221,7 @@ export class NameFeatureIndex {
             );
             if (d > STREAM_NEAR_M) continue;
             const f = this.segFeature[s] ?? 0;
+            if (!usable[f]) continue;
             const prev = nearest.get(f);
             if (prev === undefined || d < prev) nearest.set(f, d);
           }
@@ -243,6 +251,7 @@ export class NameFeatureIndex {
     lat: ArrayLike<number>,
     lon: ArrayLike<number>,
     maxM: number,
+    use: (f: FeatureNames) => boolean,
   ): FeatureNames | undefined {
     let minLat = Infinity;
     let maxLat = -Infinity;
@@ -263,6 +272,7 @@ export class NameFeatureIndex {
     for (const p of candidates) {
       if (p.lat < minLat - dLat || p.lat > maxLat + dLat) continue;
       if (p.lon < minLon - dLon || p.lon > maxLon + dLon) continue;
+      if (!use(p.names)) continue;
       for (let k = 0; k < lat.length; k++) {
         const d = pointDistanceM(lat[k] ?? 0, lon[k] ?? 0, p.lat, p.lon);
         if (d <= bestD) {
@@ -275,13 +285,21 @@ export class NameFeatureIndex {
   }
 
   /** Recipe step 2: the nearest named peak or viewpoint within PEAK_NEAR_M. */
-  peakNear(lat: ArrayLike<number>, lon: ArrayLike<number>): FeatureNames | undefined {
-    return this.nearestPoint(this.peaks, lat, lon, PEAK_NEAR_M);
+  peakNear(
+    lat: ArrayLike<number>,
+    lon: ArrayLike<number>,
+    use: (f: FeatureNames) => boolean = () => true,
+  ): FeatureNames | undefined {
+    return this.nearestPoint(this.peaks, lat, lon, PEAK_NEAR_M, use);
   }
 
   /** Recipe step 3: the nearest settlement within SETTLEMENT_NEAR_M. */
-  settlementNear(lat: ArrayLike<number>, lon: ArrayLike<number>): FeatureNames | undefined {
-    return this.nearestPoint(this.settlements, lat, lon, SETTLEMENT_NEAR_M);
+  settlementNear(
+    lat: ArrayLike<number>,
+    lon: ArrayLike<number>,
+    use: (f: FeatureNames) => boolean = () => true,
+  ): FeatureNames | undefined {
+    return this.nearestPoint(this.settlements, lat, lon, SETTLEMENT_NEAR_M, use);
   }
 }
 
@@ -295,25 +313,38 @@ export function generatedNames(
   lat: ArrayLike<number>,
   lon: ArrayLike<number>,
   index: NameFeatureIndex,
-): PieceNames & { level: NameLevel } {
+): PieceNames & { level: NameLevel; levelEn: NameLevel } {
   const base = fallbackTrailName(colour, '');
-  const he = (f: FeatureNames) => f.he ?? f.name;
-  const en = (f: FeatureNames) => f.en ?? f.name;
-  const make = (level: NameLevel, name: string, nameEn: string) => ({
-    name,
-    nameGenerated: true,
-    nameEn,
-    nameEnGenerated: true,
-    level,
-  });
-  const stream = index.streamAlong(lat, lon);
-  if (stream)
-    return make('stream', `${base.name} · ${he(stream)}`, `${base.nameEn} · ${en(stream)}`);
-  const peak = index.peakNear(lat, lon);
-  if (peak) return make('peak', `${base.name} · ${he(peak)}`, `${base.nameEn} · ${en(peak)}`);
-  const place = index.settlementNear(lat, lon);
-  if (place)
-    return make('settlement', `${base.name} ליד ${he(place)}`, `${base.nameEn} near ${en(place)}`);
   const fallback = fallbackTrailName(colour, ref);
-  return make('ref', fallback.name, fallback.nameEn);
+  const he = (f: FeatureNames) => f.he ?? f.name;
+  // Hebrew: the recipe over every named feature.
+  let level: NameLevel = 'ref';
+  let name = fallback.name;
+  const stream = index.streamAlong(lat, lon);
+  const peak = stream ? undefined : index.peakNear(lat, lon);
+  const place = stream || peak ? undefined : index.settlementNear(lat, lon);
+  if (stream) [level, name] = ['stream', `${base.name} · ${he(stream)}`];
+  else if (peak) [level, name] = ['peak', `${base.name} · ${he(peak)}`];
+  else if (place) [level, name] = ['settlement', `${base.name} ליד ${he(place)}`];
+  // English: the recipe again over the features with an English name only (no transliteration),
+  // so the two names may refer to different features.
+  let levelEn: NameLevel = 'ref';
+  let nameEn = fallback.nameEn;
+  const streamEn = index.streamAlong(lat, lon, hasEnglishName);
+  const peakEn = streamEn ? undefined : index.peakNear(lat, lon, hasEnglishName);
+  const placeEn = streamEn || peakEn ? undefined : index.settlementNear(lat, lon, hasEnglishName);
+  if (streamEn?.en) [levelEn, nameEn] = ['stream', `${base.nameEn} · ${streamEn.en}`];
+  else if (peakEn?.en) [levelEn, nameEn] = ['peak', `${base.nameEn} · ${peakEn.en}`];
+  else if (placeEn?.en) [levelEn, nameEn] = ['settlement', `${base.nameEn} near ${placeEn.en}`];
+  return { name, nameGenerated: true, nameEn, nameEnGenerated: true, level, levelEn };
+}
+
+/** Has a `name:en` in Latin script (some `name:en` tags hold Hebrew or Arabic). */
+export function hasEnglishName(f: FeatureNames): boolean {
+  return f.en !== undefined && isLatinText(f.en);
+}
+
+/** No letters outside the Latin script (digits, punctuation and spaces are fine). */
+export function isLatinText(s: string): boolean {
+  return !/[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(s);
 }

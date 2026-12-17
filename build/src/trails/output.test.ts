@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { checkTrails, decodeTrails, TRAILS_FILE_NAME } from '@trail-transit/shared';
-import { namingProblems } from './names.ts';
+import { isLatinText, namingProblems } from './names.ts';
 import { testDataDir } from '../cache.ts';
 
 const path = join(testDataDir(), TRAILS_FILE_NAME);
@@ -24,5 +24,12 @@ describe.skipIf(!present)(`real trails file (${path})`, () => {
   it('names every piece and flags every generated name', () => {
     expect(trails?.pieces.length).toBeGreaterThan(0);
     expect(namingProblems(trails?.pieces ?? [])).toEqual([]);
+  });
+
+  it('writes generated English names in Latin script only', () => {
+    const bad = (trails?.pieces ?? [])
+      .filter((p) => p.nameEnGenerated && !isLatinText(p.nameEn ?? ''))
+      .map((p) => p.nameEn);
+    expect(bad).toEqual([]);
   });
 });
