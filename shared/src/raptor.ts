@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion --
    Hot loops over typed arrays: every index is in range by construction of the timetable and
    index (see checkTimetable), and `!` costs nothing at run time. */
-// RAPTOR (Delling, Pajor, Werneck 2012) over one service day (DESIGN §6.1, §6.2).
+// RAPTOR (Delling, Pajor, Werneck 2012) over one service day (TECH_DESIGN §6.1, §6.2).
 //
 // forward():  earliest arrival at every stop, leaving the access stops at the given times.
 // backward(): latest departure from every stop that still reaches the egress stops in time.

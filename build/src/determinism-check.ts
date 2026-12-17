@@ -1,4 +1,4 @@
-// Determinism check (DESIGN step 2 DoD): `pnpm --filter @trail-transit/build check:determinism`.
+// Determinism check (TECH_DESIGN step 2 DoD): `pnpm --filter @trail-transit/build check:determinism`.
 //
 // Runs `main.ts --days 2` twice from the same cache into two scratch dirs and compares every
 // file byte for byte. Only manifest.json's `builtAt` may differ. Uses a fixed --start so a run

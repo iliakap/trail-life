@@ -1,4 +1,4 @@
-// Piece names and colours (DESIGN §6.3).
+// Piece names and colours (TECH_DESIGN §6.3).
 //
 // - name: OSM `name`, else `name:he`, else `name:en` (all real names, not generated).
 // - nameEn: OSM `name:en` when present; otherwise left out and the UI falls back to `name`.

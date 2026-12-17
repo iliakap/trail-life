@@ -440,7 +440,7 @@ export type SectionPair = {
  * stop × end stop pair of the section, keeping hike within [hikeMin, hikeMax] and margin ≥ 0;
  * the best sectionScore() (`nature`: the section's secNature), then the larger margin, then
  * the first pair (nearest stops first). Null when no pair fits, or when the section has a
- * natureShare under `minNatureShare` (DESIGN §6.4: left out).
+ * natureShare under `minNatureShare` (TECH_DESIGN §6.4: left out).
  */
 export function sectionPairReference(
   trails: Trails,

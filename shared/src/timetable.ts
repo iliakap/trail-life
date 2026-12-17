@@ -1,4 +1,4 @@
-// One service day's timetable: the binary format of `tt-YYYYMMDD.bin.gz` (DESIGN §5.1).
+// One service day's timetable: the binary format of `tt-YYYYMMDD.bin.gz` (TECH_DESIGN §5.1).
 //
 // ## Model
 //
@@ -10,7 +10,7 @@
 // *Times* are whole minutes after midnight of the service day, and can exceed 1440 for trips
 // that run past midnight (see time.ts). One time per stop: the feed has arrival == departure.
 //
-// *Stops* use the shared stop numbering (DESIGN §4, numbering.ts): the same numbers in every
+// *Stops* use the shared stop numbering (TECH_DESIGN §4, numbering.ts): the same numbers in every
 // day file, in `meta.json.gz` and in `trails.bin.gz`, identified by the `numbering` id stored
 // in each of them. A day file contains every stop of the numbering, even those with no service
 // that day, so `stopCount === meta.stops.length` for every day.

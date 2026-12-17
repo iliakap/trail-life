@@ -1,0 +1,620 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-17T10:06:00.816321+00:00",
+  "title": "Design System: Trail Transit",
+  "extensions": {
+    "colorMeta": {
+      "page": {
+        "role": "neutral",
+        "displayName": "Page Grey",
+        "canonical": "#f3f4f6",
+        "tonalRamp": [
+          "oklch(15% 0.002 264.5)",
+          "oklch(26% 0.002 264.5)",
+          "oklch(37% 0.002 264.5)",
+          "oklch(48% 0.003 264.5)",
+          "oklch(59% 0.003 264.5)",
+          "oklch(70% 0.003 264.5)",
+          "oklch(82% 0.002 264.5)",
+          "oklch(95% 0.002 264.5)"
+        ],
+        "cssVar": "--page"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 89.9)",
+          "oklch(26% 0.000 89.9)",
+          "oklch(37% 0.000 89.9)",
+          "oklch(48% 0.000 89.9)",
+          "oklch(59% 0.000 89.9)",
+          "oklch(70% 0.000 89.9)",
+          "oklch(82% 0.000 89.9)",
+          "oklch(95% 0.000 89.9)"
+        ],
+        "cssVar": "--surface"
+      },
+      "surface-2": {
+        "role": "neutral",
+        "displayName": "Surface 2",
+        "canonical": "#f9fafb",
+        "tonalRamp": [
+          "oklch(15% 0.001 247.8)",
+          "oklch(26% 0.001 247.8)",
+          "oklch(37% 0.001 247.8)",
+          "oklch(48% 0.002 247.8)",
+          "oklch(59% 0.002 247.8)",
+          "oklch(70% 0.002 247.8)",
+          "oklch(82% 0.001 247.8)",
+          "oklch(95% 0.001 247.8)"
+        ],
+        "cssVar": "--surface-2"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#111827",
+        "tonalRamp": [
+          "oklch(15% 0.017 264.7)",
+          "oklch(26% 0.023 264.7)",
+          "oklch(37% 0.027 264.7)",
+          "oklch(48% 0.031 264.7)",
+          "oklch(59% 0.031 264.7)",
+          "oklch(70% 0.028 264.7)",
+          "oklch(82% 0.024 264.7)",
+          "oklch(95% 0.017 264.7)"
+        ],
+        "cssVar": "--ink"
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Ink 2",
+        "canonical": "#4b5563",
+        "tonalRamp": [
+          "oklch(15% 0.014 256.8)",
+          "oklch(26% 0.019 256.8)",
+          "oklch(37% 0.023 256.8)",
+          "oklch(48% 0.025 256.8)",
+          "oklch(59% 0.026 256.8)",
+          "oklch(70% 0.024 256.8)",
+          "oklch(82% 0.020 256.8)",
+          "oklch(95% 0.014 256.8)"
+        ],
+        "cssVar": "--ink-2"
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "Ink 3",
+        "canonical": "#626a75",
+        "tonalRamp": [
+          "oklch(15% 0.011 256.3)",
+          "oklch(26% 0.014 256.3)",
+          "oklch(37% 0.017 256.3)",
+          "oklch(48% 0.019 256.3)",
+          "oklch(59% 0.020 256.3)",
+          "oklch(70% 0.018 256.3)",
+          "oklch(82% 0.015 256.3)",
+          "oklch(95% 0.011 256.3)"
+        ],
+        "cssVar": "--ink-3"
+      },
+      "ink-faint": {
+        "role": "neutral",
+        "displayName": "Ink Faint",
+        "canonical": "#9ca3af",
+        "tonalRamp": [
+          "oklch(15% 0.010 261.3)",
+          "oklch(26% 0.014 261.3)",
+          "oklch(37% 0.016 261.3)",
+          "oklch(48% 0.019 261.3)",
+          "oklch(59% 0.019 261.3)",
+          "oklch(70% 0.017 261.3)",
+          "oklch(82% 0.014 261.3)",
+          "oklch(95% 0.010 261.3)"
+        ],
+        "cssVar": null,
+        "note": "Raw literal in app.css, not a custom property."
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Line",
+        "canonical": "#e5e7eb",
+        "tonalRamp": [
+          "oklch(15% 0.003 264.5)",
+          "oklch(26% 0.004 264.5)",
+          "oklch(37% 0.005 264.5)",
+          "oklch(48% 0.006 264.5)",
+          "oklch(59% 0.006 264.5)",
+          "oklch(70% 0.005 264.5)",
+          "oklch(82% 0.004 264.5)",
+          "oklch(95% 0.003 264.5)"
+        ],
+        "cssVar": "--line"
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Line Strong",
+        "canonical": "#d1d5db",
+        "tonalRamp": [
+          "oklch(15% 0.005 258.3)",
+          "oklch(26% 0.007 258.3)",
+          "oklch(37% 0.008 258.3)",
+          "oklch(48% 0.009 258.3)",
+          "oklch(59% 0.009 258.3)",
+          "oklch(70% 0.008 258.3)",
+          "oklch(82% 0.007 258.3)",
+          "oklch(95% 0.005 258.3)"
+        ],
+        "cssVar": "--line-strong"
+      },
+      "trail-green": {
+        "role": "primary",
+        "displayName": "Trail Green",
+        "canonical": "#2f7d4f",
+        "tonalRamp": [
+          "oklch(15% 0.057 154.4)",
+          "oklch(26% 0.075 154.4)",
+          "oklch(37% 0.091 154.4)",
+          "oklch(48% 0.102 154.4)",
+          "oklch(59% 0.104 154.4)",
+          "oklch(70% 0.094 154.4)",
+          "oklch(82% 0.078 154.4)",
+          "oklch(95% 0.057 154.4)"
+        ],
+        "cssVar": "--green"
+      },
+      "trail-green-hover": {
+        "role": "primary",
+        "displayName": "Trail Green Hover",
+        "canonical": "#286b44",
+        "tonalRamp": [
+          "oklch(15% 0.050 154.8)",
+          "oklch(26% 0.066 154.8)",
+          "oklch(37% 0.080 154.8)",
+          "oklch(48% 0.090 154.8)",
+          "oklch(59% 0.092 154.8)",
+          "oklch(70% 0.083 154.8)",
+          "oklch(82% 0.069 154.8)",
+          "oklch(95% 0.050 154.8)"
+        ],
+        "cssVar": "--green-hover"
+      },
+      "trail-green-active": {
+        "role": "primary",
+        "displayName": "Trail Green Active",
+        "canonical": "#225a39",
+        "tonalRamp": [
+          "oklch(15% 0.043 154.8)",
+          "oklch(26% 0.058 154.8)",
+          "oklch(37% 0.070 154.8)",
+          "oklch(48% 0.078 154.8)",
+          "oklch(59% 0.080 154.8)",
+          "oklch(70% 0.072 154.8)",
+          "oklch(82% 0.060 154.8)",
+          "oklch(95% 0.043 154.8)"
+        ],
+        "cssVar": "--green-active"
+      },
+      "trail-green-wash": {
+        "role": "primary",
+        "displayName": "Green Wash",
+        "canonical": "#e8f3ec",
+        "tonalRamp": [
+          "oklch(15% 0.008 158.2)",
+          "oklch(26% 0.011 158.2)",
+          "oklch(37% 0.013 158.2)",
+          "oklch(48% 0.014 158.2)",
+          "oklch(59% 0.015 158.2)",
+          "oklch(70% 0.013 158.2)",
+          "oklch(82% 0.011 158.2)",
+          "oklch(95% 0.008 158.2)"
+        ],
+        "cssVar": "--green-bg"
+      },
+      "bus-teal": {
+        "role": "secondary",
+        "displayName": "Bus Teal",
+        "canonical": "#1f6f8b",
+        "tonalRamp": [
+          "oklch(15% 0.046 226.2)",
+          "oklch(26% 0.061 226.2)",
+          "oklch(37% 0.074 226.2)",
+          "oklch(48% 0.083 226.2)",
+          "oklch(59% 0.085 226.2)",
+          "oklch(70% 0.077 226.2)",
+          "oklch(82% 0.064 226.2)",
+          "oklch(95% 0.046 226.2)"
+        ],
+        "cssVar": "--teal"
+      },
+      "train-slate": {
+        "role": "secondary",
+        "displayName": "Train Slate",
+        "canonical": "#374151",
+        "tonalRamp": [
+          "oklch(15% 0.016 259.7)",
+          "oklch(26% 0.022 259.7)",
+          "oklch(37% 0.026 259.7)",
+          "oklch(48% 0.030 259.7)",
+          "oklch(59% 0.030 259.7)",
+          "oklch(70% 0.027 259.7)",
+          "oklch(82% 0.023 259.7)",
+          "oklch(95% 0.016 259.7)"
+        ],
+        "cssVar": "--train"
+      },
+      "amber": {
+        "role": "tertiary",
+        "displayName": "Amber",
+        "canonical": "#92400e",
+        "tonalRamp": [
+          "oklch(15% 0.067 46.2)",
+          "oklch(26% 0.089 46.2)",
+          "oklch(37% 0.107 46.2)",
+          "oklch(48% 0.120 46.2)",
+          "oklch(59% 0.123 46.2)",
+          "oklch(70% 0.111 46.2)",
+          "oklch(82% 0.093 46.2)",
+          "oklch(95% 0.067 46.2)"
+        ],
+        "cssVar": "--amber"
+      },
+      "amber-wash": {
+        "role": "tertiary",
+        "displayName": "Amber Wash",
+        "canonical": "#fef3c7",
+        "tonalRamp": [
+          "oklch(15% 0.031 95.6)",
+          "oklch(26% 0.041 95.6)",
+          "oklch(37% 0.050 95.6)",
+          "oklch(48% 0.056 95.6)",
+          "oklch(59% 0.057 95.6)",
+          "oklch(70% 0.052 95.6)",
+          "oklch(82% 0.043 95.6)",
+          "oklch(95% 0.031 95.6)"
+        ],
+        "cssVar": "--amber-bg"
+      },
+      "red": {
+        "role": "tertiary",
+        "displayName": "Red",
+        "canonical": "#b3261e",
+        "tonalRamp": [
+          "oklch(15% 0.095 28.7)",
+          "oklch(26% 0.127 28.7)",
+          "oklch(37% 0.153 28.7)",
+          "oklch(48% 0.172 28.7)",
+          "oklch(59% 0.176 28.7)",
+          "oklch(70% 0.159 28.7)",
+          "oklch(82% 0.132 28.7)",
+          "oklch(95% 0.095 28.7)"
+        ],
+        "cssVar": "--red"
+      },
+      "red-wash": {
+        "role": "tertiary",
+        "displayName": "Red Wash",
+        "canonical": "#fdecea",
+        "tonalRamp": [
+          "oklch(15% 0.010 25.6)",
+          "oklch(26% 0.013 25.6)",
+          "oklch(37% 0.016 25.6)",
+          "oklch(48% 0.018 25.6)",
+          "oklch(59% 0.018 25.6)",
+          "oklch(70% 0.017 25.6)",
+          "oklch(82% 0.014 25.6)",
+          "oklch(95% 0.010 25.6)"
+        ],
+        "cssVar": "--red-bg"
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Ground",
+        "canonical": "#edf1ea",
+        "tonalRamp": [
+          "oklch(15% 0.005 131.4)",
+          "oklch(26% 0.007 131.4)",
+          "oklch(37% 0.009 131.4)",
+          "oklch(48% 0.010 131.4)",
+          "oklch(59% 0.010 131.4)",
+          "oklch(70% 0.009 131.4)",
+          "oklch(82% 0.008 131.4)",
+          "oklch(95% 0.005 131.4)"
+        ],
+        "cssVar": null,
+        "note": "Raw literal in app.css, not a custom property."
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Detail trail name, About title."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Result card trail name; brand, results count, empty titles at 700."
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Card and section titles."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "Leave / Home / Last ride values, tabular."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Base text and form controls."
+      },
+      "body-sm": {
+        "displayName": "Body small",
+        "purpose": "Facts, timeline steps, notices, About text."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Form labels, line pills; hints and chip-bar summary at 400."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Sub-lines, legends, footer, tags, warning pills."
+      },
+      "data-label": {
+        "displayName": "Data label",
+        "purpose": "Uppercase column labels of the times block only; axis values in normal case."
+      }
+    },
+    "shadows": [
+      {
+        "name": "card",
+        "value": "0 1px 2px rgb(17 24 39 / 0.06), 0 2px 8px rgb(17 24 39 / 0.06)",
+        "purpose": "Every card, the map, the wide chip bar."
+      },
+      {
+        "name": "card-hover",
+        "value": "0 1px 2px rgb(17 24 39 / 0.08), 0 4px 14px rgb(17 24 39 / 0.1)",
+        "purpose": "Result card under the pointer."
+      },
+      {
+        "name": "selected-ring",
+        "value": "0 0 0 2px #2f7d4f, 0 1px 2px rgb(17 24 39 / 0.06), 0 2px 8px rgb(17 24 39 / 0.06)",
+        "purpose": "The result shown in the detail pane."
+      },
+      {
+        "name": "raised-control",
+        "value": "0 1px 2px rgb(17 24 39 / 0.08)",
+        "purpose": "Edit button in the chip bar."
+      },
+      {
+        "name": "knob",
+        "value": "0 1px 3px rgb(17 24 39 / 0.2)",
+        "purpose": "Pace slider thumb."
+      },
+      {
+        "name": "marker",
+        "value": "0 1px 3px rgb(17 24 39 / 0.35)",
+        "purpose": "Map A/B markers."
+      },
+      {
+        "name": "sheet",
+        "value": "0 10px 40px rgb(17 24 39 / 0.25)",
+        "purpose": "About dialog, over a rgb(17 24 39 / 0.45) backdrop."
+      }
+    ],
+    "focus": [
+      {
+        "name": "focus-ring",
+        "value": "2px solid #2f7d4f, offset 2px (1px on inputs, border turns green)",
+        "purpose": "All focus-visible states."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "All state transitions."
+      },
+      {
+        "name": "fast",
+        "value": "160ms",
+        "purpose": "Duration for background, border, shadow, colour and transform changes."
+      },
+      {
+        "name": "press",
+        "value": "translateY(1px)",
+        "purpose": "Primary and Edit button press."
+      },
+      {
+        "name": "star-press",
+        "value": "scale(0.92)",
+        "purpose": "Star press."
+      },
+      {
+        "name": "disclosure",
+        "value": "rotate(180deg)",
+        "purpose": "Disclosure chevron when open."
+      },
+      {
+        "name": "shimmer",
+        "value": "1.4s linear infinite, background-position to -200%",
+        "purpose": "Skeleton cards while searching."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "transition: none; animation: none",
+        "purpose": "All motion off under prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sheet",
+        "value": "max-width: 599px",
+        "purpose": "About becomes a bottom sheet."
+      },
+      {
+        "name": "two-pane",
+        "value": "min-width: 900px",
+        "purpose": "440px list beside a sticky detail pane; map 24rem."
+      },
+      {
+        "name": "content-max",
+        "value": "1440px"
+      }
+    ],
+    "icons": {
+      "grid": "24",
+      "size": "18px",
+      "stroke": "currentColor",
+      "strokeWidth": 1.75,
+      "linecap": "round",
+      "linejoin": "round",
+      "rtl": "Directional icons carry .flip (scaleX(-1))."
+    },
+    "dataColours": {
+      "blaze": {
+        "red": "#d32f2f",
+        "blue": "#1565c0",
+        "green": "#2e7d32",
+        "black": "#212121",
+        "orange": "#ef6c00",
+        "yellow": "#f9a825",
+        "white": "#ffffff",
+        "purple": "#7b1fa2",
+        "brown": "#6d4c41",
+        "unknown": "#e65100"
+      },
+      "casing": "#ffffff, or #333333 for white and yellow blazes",
+      "source": "app/src/ui/colours.ts"
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action per view (Find hikes).",
+      "html": "<button class=\"ds-btn-primary\">Find hikes</button>",
+      "css": ":host{--page:#f3f4f6;--surface:#fff;--surface-2:#f9fafb;--ink:#111827;--ink-2:#4b5563;--ink-3:#626a75;--line:#e5e7eb;--line-strong:#d1d5db;--green:#2f7d4f;--green-hover:#286b44;--green-active:#225a39;--green-bg:#e8f3ec;--teal:#1f6f8b;--train:#374151;--amber:#92400e;--amber-bg:#fef3c7;--radius:12px;--radius-sm:10px;--shadow:0 1px 2px rgb(17 24 39 / 0.06),0 2px 8px rgb(17 24 39 / 0.06);--shadow-hover:0 1px 2px rgb(17 24 39 / 0.08),0 4px 14px rgb(17 24 39 / 0.1);--ease:cubic-bezier(0.16,1,0.3,1);--fast:160ms;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Hebrew',Arial,sans-serif;color:var(--ink);line-height:1.4} .ds-btn-primary{display:inline-flex;align-items:center;justify-content:center;width:100%;min-height:48px;padding:10px 16px;border:1px solid transparent;border-radius:var(--radius-sm);background:var(--green);color:#fff;font:inherit;font-size:1rem;font-weight:600;cursor:pointer;transition:background-color var(--fast) var(--ease),border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease),color var(--fast) var(--ease),transform var(--fast) var(--ease);} .ds-btn-primary:hover{background:var(--green-hover)} .ds-btn-primary:active{background:var(--green-active);transform:translateY(1px)} .ds-btn-primary:focus-visible{outline:2px solid var(--green);outline-offset:2px;} .ds-btn-primary:disabled{background:var(--line);color:var(--ink-3);cursor:not-allowed}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Outlined button for links out and retry.",
+      "html": "<button class=\"ds-btn-secondary\">Open in Google Maps</button>",
+      "css": ":host{--page:#f3f4f6;--surface:#fff;--surface-2:#f9fafb;--ink:#111827;--ink-2:#4b5563;--ink-3:#626a75;--line:#e5e7eb;--line-strong:#d1d5db;--green:#2f7d4f;--green-hover:#286b44;--green-active:#225a39;--green-bg:#e8f3ec;--teal:#1f6f8b;--train:#374151;--amber:#92400e;--amber-bg:#fef3c7;--radius:12px;--radius-sm:10px;--shadow:0 1px 2px rgb(17 24 39 / 0.06),0 2px 8px rgb(17 24 39 / 0.06);--shadow-hover:0 1px 2px rgb(17 24 39 / 0.08),0 4px 14px rgb(17 24 39 / 0.1);--ease:cubic-bezier(0.16,1,0.3,1);--fast:160ms;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Hebrew',Arial,sans-serif;color:var(--ink);line-height:1.4} .ds-btn-secondary{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 16px;border:1px solid var(--line-strong);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font:inherit;font-size:0.9375rem;font-weight:600;cursor:pointer;transition:background-color var(--fast) var(--ease),border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease),color var(--fast) var(--ease),transform var(--fast) var(--ease);} .ds-btn-secondary:hover{border-color:#9ca3af;background:var(--surface-2)} .ds-btn-secondary:active{background:var(--line)} .ds-btn-secondary:focus-visible{outline:2px solid var(--green);outline-offset:2px;}"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "44px text, time and date control.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-label\">Earliest departure</span><input class=\"ds-control\" type=\"time\" value=\"07:00\"></label>",
+      "css": ":host{--page:#f3f4f6;--surface:#fff;--surface-2:#f9fafb;--ink:#111827;--ink-2:#4b5563;--ink-3:#626a75;--line:#e5e7eb;--line-strong:#d1d5db;--green:#2f7d4f;--green-hover:#286b44;--green-active:#225a39;--green-bg:#e8f3ec;--teal:#1f6f8b;--train:#374151;--amber:#92400e;--amber-bg:#fef3c7;--radius:12px;--radius-sm:10px;--shadow:0 1px 2px rgb(17 24 39 / 0.06),0 2px 8px rgb(17 24 39 / 0.06);--shadow-hover:0 1px 2px rgb(17 24 39 / 0.08),0 4px 14px rgb(17 24 39 / 0.1);--ease:cubic-bezier(0.16,1,0.3,1);--fast:160ms;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Hebrew',Arial,sans-serif;color:var(--ink);line-height:1.4} .ds-field{display:flex;flex-direction:column;gap:6px} .ds-label{font-size:0.8125rem;font-weight:600;color:var(--ink-2);line-height:1.3} .ds-control{width:100%;height:44px;padding-inline:12px;border:1px solid var(--line-strong);border-radius:var(--radius-sm);background:var(--surface);font:inherit;font-size:0.9375rem;color:var(--ink);font-variant-numeric:tabular-nums;transition:background-color var(--fast) var(--ease),border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease),color var(--fast) var(--ease),transform var(--fast) var(--ease);} .ds-control:hover{border-color:#9ca3af} .ds-control:focus-visible{outline:2px solid var(--green);outline-offset:1px;border-color:var(--green)}"
+    },
+    {
+      "name": "Starting-point Choice",
+      "kind": "chip",
+      "refersTo": "choice-selected",
+      "description": "Segment button; the one in use is tinted green.",
+      "html": "<div class=\"ds-seg\"><button class=\"ds-seg-btn ds-selected\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z\"/><circle cx=\"12\" cy=\"9.5\" r=\"2.5\"/></svg>My location</button></div>",
+      "css": ":host{--page:#f3f4f6;--surface:#fff;--surface-2:#f9fafb;--ink:#111827;--ink-2:#4b5563;--ink-3:#626a75;--line:#e5e7eb;--line-strong:#d1d5db;--green:#2f7d4f;--green-hover:#286b44;--green-active:#225a39;--green-bg:#e8f3ec;--teal:#1f6f8b;--train:#374151;--amber:#92400e;--amber-bg:#fef3c7;--radius:12px;--radius-sm:10px;--shadow:0 1px 2px rgb(17 24 39 / 0.06),0 2px 8px rgb(17 24 39 / 0.06);--shadow-hover:0 1px 2px rgb(17 24 39 / 0.08),0 4px 14px rgb(17 24 39 / 0.1);--ease:cubic-bezier(0.16,1,0.3,1);--fast:160ms;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Hebrew',Arial,sans-serif;color:var(--ink);line-height:1.4} .ds-icon{width:18px;height:18px;flex:none} .ds-sep{width:12px;height:12px} .ds-seg{display:grid;gap:8px} .ds-seg-btn{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:6px 10px;border:1px solid var(--line-strong);border-radius:var(--radius-sm);background:var(--surface);font:inherit;font-size:0.875rem;font-weight:600;color:var(--ink);cursor:pointer;transition:background-color var(--fast) var(--ease),border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease),color var(--fast) var(--ease),transform var(--fast) var(--ease);} .ds-seg-btn .ds-icon{color:var(--green)} .ds-seg-btn:hover{border-color:#9ca3af} .ds-seg-btn:active{background:var(--surface-2)} .ds-seg-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px;} .ds-seg-btn.ds-selected{border-color:var(--green);background:var(--green-bg)}"
+    },
+    {
+      "name": "Chip Bar",
+      "kind": "nav",
+      "refersTo": "chipbar",
+      "description": "The collapsed search summary with Edit.",
+      "html": "<div class=\"ds-chipbar\"><p class=\"ds-chiptext\"><b>Fri, Dec 18</b> · from <b>Jerusalem</b> · leave by <b>07:00</b> · hike 3–6 h</p><button class=\"ds-edit\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" style=\"width:15px;height:15px\"><path d=\"M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4\"/></svg>Edit</button></div>",
+      "css": ":host{--page:#f3f4f6;--surface:#fff;--surface-2:#f9fafb;--ink:#111827;--ink-2:#4b5563;--ink-3:#626a75;--line:#e5e7eb;--line-strong:#d1d5db;--green:#2f7d4f;--green-hover:#286b44;--green-active:#225a39;--green-bg:#e8f3ec;--teal:#1f6f8b;--train:#374151;--amber:#92400e;--amber-bg:#fef3c7;--radius:12px;--radius-sm:10px;--shadow:0 1px 2px rgb(17 24 39 / 0.06),0 2px 8px rgb(17 24 39 / 0.06);--shadow-hover:0 1px 2px rgb(17 24 39 / 0.08),0 4px 14px rgb(17 24 39 / 0.1);--ease:cubic-bezier(0.16,1,0.3,1);--fast:160ms;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Hebrew',Arial,sans-serif;color:var(--ink);line-height:1.4} .ds-icon{width:18px;height:18px;flex:none} .ds-sep{width:12px;height:12px} .ds-chipbar{display:flex;align-items:center;gap:10px;padding:10px 10px 10px 14px;border-radius:14px;background:var(--page)} .ds-chiptext{flex:1;margin:0;font-size:0.8125rem;line-height:1.45;color:var(--ink-2)} .ds-chiptext b{font-weight:600;color:var(--ink)} .ds-edit{display:flex;align-items:center;gap:4px;min-height:36px;padding:8px 12px;border:0;border-radius:var(--radius-sm);background:var(--surface);box-shadow:0 1px 2px rgb(17 24 39 / 0.08);font:inherit;font-size:0.875rem;font-weight:600;color:var(--green);cursor:pointer;transition:background-color var(--fast) var(--ease),border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease),color var(--fast) var(--ease),transform var(--fast) var(--ease);} .ds-edit:hover{background:var(--green-bg)} .ds-edit:active{transform:translateY(1px)} .ds-edit:focus-visible{outline:2px solid var(--green);outline-offset:2px;}"
+    },
+    {
+      "name": "Line Pills",
+      "kind": "chip",
+      "refersTo": "line-pill-bus",
+      "description": "Bus numbers in teal, trains in slate.",
+      "html": "<span class=\"ds-pill ds-pill-bus\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"5\" y=\"3\" width=\"14\" height=\"15\" rx=\"3\"/><path d=\"M5 11h14M8 21v-3M16 21v-3\"/></svg><bdi>183</bdi></span> <span class=\"ds-pill ds-pill-train\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"6\" y=\"3\" width=\"12\" height=\"14\" rx=\"3\"/><path d=\"M6 11h12M9 21l1.5-4M15 21l-1.5-4\"/></svg><bdi>Train</bdi></span>",
+      "css": ":host{--page:#f3f4f6;--surface:#fff;--surface-2:#f9fafb;--ink:#111827;--ink-2:#4b5563;--ink-3:#626a75;--line:#e5e7eb;--line-strong:#d1d5db;--green:#2f7d4f;--green-hover:#286b44;--green-active:#225a39;--green-bg:#e8f3ec;--teal:#1f6f8b;--train:#374151;--amber:#92400e;--amber-bg:#fef3c7;--radius:12px;--radius-sm:10px;--shadow:0 1px 2px rgb(17 24 39 / 0.06),0 2px 8px rgb(17 24 39 / 0.06);--shadow-hover:0 1px 2px rgb(17 24 39 / 0.08),0 4px 14px rgb(17 24 39 / 0.1);--ease:cubic-bezier(0.16,1,0.3,1);--fast:160ms;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Hebrew',Arial,sans-serif;color:var(--ink);line-height:1.4} .ds-icon{width:18px;height:18px;flex:none} .ds-sep{width:12px;height:12px} .ds-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:7px;color:#fff;font-size:0.8125rem;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap} .ds-pill .ds-icon{width:14px;height:14px} .ds-pill-bus{background:var(--teal)} .ds-pill-train{background:var(--train)} "
+    },
+    {
+      "name": "Warning Pill",
+      "kind": "chip",
+      "refersTo": "warning-pill",
+      "description": "Last bus or Shabbat cut-off, amber.",
+      "html": "<span class=\"ds-warn\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" style=\"width:14px;height:14px\"><path d=\"M12 4l9 16H3z\"/><path d=\"M12 10v4M12 17h.01\"/></svg>Last bus before Shabbat</span>",
+      "css": ":host{--page:#f3f4f6;--surface:#fff;--surface-2:#f9fafb;--ink:#111827;--ink-2:#4b5563;--ink-3:#626a75;--line:#e5e7eb;--line-strong:#d1d5db;--green:#2f7d4f;--green-hover:#286b44;--green-active:#225a39;--green-bg:#e8f3ec;--teal:#1f6f8b;--train:#374151;--amber:#92400e;--amber-bg:#fef3c7;--radius:12px;--radius-sm:10px;--shadow:0 1px 2px rgb(17 24 39 / 0.06),0 2px 8px rgb(17 24 39 / 0.06);--shadow-hover:0 1px 2px rgb(17 24 39 / 0.08),0 4px 14px rgb(17 24 39 / 0.1);--ease:cubic-bezier(0.16,1,0.3,1);--fast:160ms;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Hebrew',Arial,sans-serif;color:var(--ink);line-height:1.4} .ds-icon{width:18px;height:18px;flex:none} .ds-sep{width:12px;height:12px} .ds-warn{display:inline-flex;align-items:center;gap:6px;padding:3px 9px 3px 7px;border-radius:999px;background:var(--amber-bg);color:var(--amber);font-size:0.75rem;font-weight:600}"
+    },
+    {
+      "name": "Result Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Signature: trail thumbnail, name, facts, leg row, times block, star.",
+      "html": "<article class=\"ds-hit\"><div class=\"ds-hit-card\"><div class=\"ds-top\"><svg class=\"ds-thumb\" viewBox=\"0 0 76 76\" aria-hidden=\"true\"><rect width=\"76\" height=\"76\" fill=\"#edf1ea\"/><path d=\"M14 58L24 44L34 48L44 30L58 20\" fill=\"none\" stroke=\"#fff\" stroke-width=\"5.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" opacity=\"0.9\"/><path d=\"M14 58L24 44L34 48L44 30L58 20\" fill=\"none\" stroke=\"#ef6c00\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"58\" cy=\"20\" r=\"4.5\" fill=\"#2f7d4f\" stroke=\"#fff\" stroke-width=\"2\"/><circle cx=\"14\" cy=\"58\" r=\"4.5\" fill=\"#fff\" stroke=\"#111827\" stroke-width=\"2\"/></svg><div class=\"ds-meta\"><h3 class=\"ds-name\"><span class=\"ds-swatch\"></span><span>Jerusalem Trail</span></h3><p class=\"ds-facts\">13.0 km · +381 m · ≈ 4 h 33 min</p><p class=\"ds-sub\">incl. walks to/from the trail (est.)</p></div></div><div class=\"ds-legs\"><span class=\"ds-pill ds-pill-bus\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"5\" y=\"3\" width=\"14\" height=\"15\" rx=\"3\"/><path d=\"M5 11h14M8 21v-3M16 21v-3\"/></svg><bdi>183</bdi></span><svg class=\"ds-sep\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#9ca3af\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 6l6 6-6 6\"/></svg><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" style=\"color:#2f7d4f\"><path d=\"M3 20l6-10 4 6 3-4 5 8z\"/></svg></div><dl class=\"ds-times\"><div><dt>Leave</dt><dd>08:00<span>on the trail 08:51</span></dd></div><div><dt>Home</dt><dd>≈13:02</dd></div><div><dt>Last ride</dt><dd>22:57<span>9 h 58 min spare</span></dd></div></dl></div><button class=\"ds-star\" aria-label=\"Save\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" style=\"width:22px;height:22px\"><path d=\"M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z\"/></svg></button></article>",
+      "css": ":host{--page:#f3f4f6;--surface:#fff;--surface-2:#f9fafb;--ink:#111827;--ink-2:#4b5563;--ink-3:#626a75;--line:#e5e7eb;--line-strong:#d1d5db;--green:#2f7d4f;--green-hover:#286b44;--green-active:#225a39;--green-bg:#e8f3ec;--teal:#1f6f8b;--train:#374151;--amber:#92400e;--amber-bg:#fef3c7;--radius:12px;--radius-sm:10px;--shadow:0 1px 2px rgb(17 24 39 / 0.06),0 2px 8px rgb(17 24 39 / 0.06);--shadow-hover:0 1px 2px rgb(17 24 39 / 0.08),0 4px 14px rgb(17 24 39 / 0.1);--ease:cubic-bezier(0.16,1,0.3,1);--fast:160ms;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Hebrew',Arial,sans-serif;color:var(--ink);line-height:1.4} .ds-icon{width:18px;height:18px;flex:none} .ds-sep{width:12px;height:12px} .ds-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:7px;color:#fff;font-size:0.8125rem;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap} .ds-pill .ds-icon{width:14px;height:14px} .ds-pill-bus{background:var(--teal)} .ds-pill-train{background:var(--train)} .ds-hit{position:relative;background:var(--surface);border-radius:var(--radius);box-shadow:var(--shadow);transition:background-color var(--fast) var(--ease),border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease),color var(--fast) var(--ease),transform var(--fast) var(--ease);} .ds-hit:hover{box-shadow:var(--shadow-hover)} .ds-hit-card{padding:14px;border-radius:var(--radius);cursor:pointer} .ds-hit-card:active{background:var(--surface-2)} .ds-top{display:flex;gap:12px;padding-inline-end:32px} .ds-thumb{width:76px;height:76px;flex:none;border-radius:var(--radius-sm)} .ds-meta{flex:1;min-width:0} .ds-name{display:flex;align-items:flex-start;gap:8px;margin:0;font-size:1.0625rem;font-weight:650;letter-spacing:-0.01em;line-height:1.3} .ds-swatch{flex:none;width:14px;height:6px;margin-top:0.55em;border-radius:2px;background:#ef6c00} .ds-facts{margin:3px 0 0;font-size:0.875rem;color:var(--ink-2)} .ds-sub{margin:0;font-size:0.75rem;color:var(--ink-3)} .ds-legs{display:flex;align-items:center;gap:6px;margin-top:12px} .ds-times{display:flex;gap:8px;margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line)} .ds-times>div{flex:1} .ds-times dt{font-size:0.6875rem;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:var(--ink-3)} .ds-times dd{margin:0;font-size:1rem;font-weight:600;font-variant-numeric:tabular-nums} .ds-times dd span{display:block;font-size:0.75rem;font-weight:400;color:var(--ink-3)} .ds-star{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:transparent;color:#9ca3af;cursor:pointer;transition:background-color var(--fast) var(--ease),border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease),color var(--fast) var(--ease),transform var(--fast) var(--ease);} .ds-star:hover{background:var(--page);color:var(--ink-2)} .ds-star:active{transform:scale(0.92)} .ds-star:focus-visible{outline:2px solid var(--green);outline-offset:2px;}"
+    },
+    {
+      "name": "Timeline",
+      "kind": "custom",
+      "refersTo": "card",
+      "description": "Legs of the trip on a dotted rail: grey walk, teal ride, green hike.",
+      "html": "<ol class=\"ds-tl\"><li class=\"ds-step\"><time>07:42</time><span class=\"ds-rail\"><i class=\"ds-dot\"></i></span><span class=\"ds-txt ds-walk\">Walk 6 min to the stop</span></li><li class=\"ds-step ds-ride\"><time>07:50</time><span class=\"ds-rail\"><i class=\"ds-dot\"></i></span><span class=\"ds-txt\"><span class=\"ds-pill ds-pill-bus\"><bdi>183</bdi></span> to Ein Kerem</span></li><li class=\"ds-step ds-hike\"><time>08:51</time><span class=\"ds-rail\"><i class=\"ds-dot\"></i></span><span class=\"ds-txt\">Hike 13.0 km</span></li></ol>",
+      "css": ":host{--page:#f3f4f6;--surface:#fff;--surface-2:#f9fafb;--ink:#111827;--ink-2:#4b5563;--ink-3:#626a75;--line:#e5e7eb;--line-strong:#d1d5db;--green:#2f7d4f;--green-hover:#286b44;--green-active:#225a39;--green-bg:#e8f3ec;--teal:#1f6f8b;--train:#374151;--amber:#92400e;--amber-bg:#fef3c7;--radius:12px;--radius-sm:10px;--shadow:0 1px 2px rgb(17 24 39 / 0.06),0 2px 8px rgb(17 24 39 / 0.06);--shadow-hover:0 1px 2px rgb(17 24 39 / 0.08),0 4px 14px rgb(17 24 39 / 0.1);--ease:cubic-bezier(0.16,1,0.3,1);--fast:160ms;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Hebrew',Arial,sans-serif;color:var(--ink);line-height:1.4} .ds-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:7px;color:#fff;font-size:0.8125rem;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap} .ds-pill .ds-icon{width:14px;height:14px} .ds-pill-bus{background:var(--teal)} .ds-pill-train{background:var(--train)} .ds-tl{margin:0;padding:16px;list-style:none;background:var(--surface);border-radius:var(--radius);box-shadow:var(--shadow);font-variant-numeric:tabular-nums} .ds-step{display:grid;grid-template-columns:3.4rem 14px minmax(0,1fr);column-gap:10px} .ds-step time{padding-top:1px;font-size:0.8125rem;font-weight:600} .ds-rail{position:relative;display:flex;justify-content:center} .ds-step:not(:last-child) .ds-rail::before{content:'';position:absolute;top:12px;bottom:0;width:2px;background:var(--line)} .ds-dot{position:relative;z-index:1;width:12px;height:12px;margin-top:4px;border:2px solid #fff;border-radius:50%;background:#9ca3af;box-shadow:0 0 0 1px #9ca3af;box-sizing:border-box} .ds-ride .ds-dot{background:var(--teal);box-shadow:0 0 0 1px var(--teal)} .ds-hike .ds-dot{background:var(--green);box-shadow:0 0 0 1px var(--green)} .ds-txt{padding-bottom:14px;font-size:0.875rem} .ds-hike .ds-txt{font-weight:600} .ds-walk{color:var(--ink-2)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Trailhead Timetable",
+    "overview": "A familiar journey planner finished to the level of a good route app: light-grey page, white rounded cards, one green. Every result card answers two questions before anything else: what is the hike, and does it fit my day. The trail leads (its real shape as a thumbnail, its blaze colour beside its name, distance, climb and hiking time), then the day's timeline (walk, line pills, hike, lines back), then the three numbers that decide the trip: when to leave, when you're home, and the last ride.\n\nThe system is deliberately quiet so the data can be read at a glance on a phone the evening before or the morning of. It has one accent, one type family, one icon stroke, one card shape and one shadow. It refuses the transit-app look of saturated blue and glossy gradients, and the outdoor-brand look of hero photography and adventure styling. Colour comes from what the data is (the trail's blaze, the bus or train, a Shabbat warning), never from decoration.\n\nHebrew is first class: the layout is written in logical properties and mirrors completely, directional icons flip, and the map, elevation chart and kilometre axis stay left-to-right because they are geography, not text.",
+    "keyCharacteristics": [
+      "Grey page (`page`), white cards (`card` radius 12px) with one soft ambient shadow.",
+      "A single green (`trail-green`) for primary actions, selection, the hike and the favourite star.",
+      "Line numbers in filled pills: teal for buses, slate for trains.",
+      "Amber is reserved for time risk (last bus, Shabbat cut-off).",
+      "System sans with tabular figures for every time and distance.",
+      "Inline SVG icons on a 24-unit grid at one stroke weight (1.75)."
+    ],
+    "rules": [
+      {
+        "name": "The One Green Rule",
+        "body": "Green means \"act here, this is selected, or this is the hike\". If something is green and is none of those, it is wrong.",
+        "section": "colors"
+      },
+      {
+        "name": "The Data Owns Colour Rule",
+        "body": "Every hue other than green and the neutrals is bound to a meaning: teal is a bus, slate is a train, amber is time risk, red is an error, and blaze colours are the trail. None is used as decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Time Rule",
+        "body": "Any clock time, duration, distance or climb is set with tabular figures so columns of cards line up.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Lift Rule",
+        "body": "A surface has the card shadow or none. Nothing gets a hard offset shadow, a glow, or a bigger shadow to look important.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** keep Trail Green (#2f7d4f) for actions, selection, the hike and the saved star, and nothing else.",
+      "**Do** colour a trail only with its blaze colour (from `colours.ts`), with a casing so white and yellow blazes show.",
+      "**Do** put bus numbers in Bus Teal (#1f6f8b) pills and trains in Train Slate (#374151) pills.",
+      "**Do** use Amber (#92400e on #fef3c7) only for time risk: the last bus, the Shabbat cut-off, a late last ride, offline.",
+      "**Do** set every time, duration, distance and climb in tabular figures.",
+      "**Do** use the card shadow and 12px radius for every card, and the green 2px ring for selection.",
+      "**Do** write spacing and alignment in logical properties so Hebrew mirrors without overrides; keep map, chart and km axis left-to-right.",
+      "**Do** use the shared inline icon set at its single stroke weight (1.75), each icon beside a text label.",
+      "**Do** keep controls at 44px or taller and the primary action at 48px.",
+      "**Do** let transitions only ease state changes (160ms, cubic-bezier(0.16, 1, 0.3, 1)) and switch them off under reduced motion."
+    ],
+    "donts": [
+      "**Don't** use saturated transit blue, glossy gradients or a blue primary; that is the journey-planner look this app refuses.",
+      "**Don't** add hero photography, adventure styling or outdoor-brand display type.",
+      "**Don't** introduce a second accent colour, or use teal, amber or a blaze colour decoratively.",
+      "**Don't** fetch web fonts or third-party assets at runtime; the app must work offline.",
+      "**Don't** add uppercase tracked labels above headings; the uppercase Data label belongs only to the Leave / Home / Last ride columns.",
+      "**Don't** use hard offset shadows, glows or stacked heavy shadows to signal importance.",
+      "**Don't** use emoji or glyph characters as icons."
+    ]
+  }
+}

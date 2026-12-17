@@ -860,7 +860,7 @@ describe('RAPTOR against an unpruned reference, with walking', () => {
   });
 
   it.todo(
-    'chooses fewer rides when within N minutes of the fastest (DESIGN §6.1 step 6, after the MVP)',
+    'chooses fewer rides when within N minutes of the fastest (TECH_DESIGN §6.1 step 6, after the MVP)',
   );
 });
 

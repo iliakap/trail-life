@@ -2,7 +2,7 @@
 /* global process */
 // Runs the checks, builds data + app, assembles dist/site and force-pushes it to the `gh-pages`
 // branch of the remote as ONE orphan commit (the branch is replaced, history never grows).
-// Nothing generated is committed to main. DESIGN §9 step 8.
+// Nothing generated is committed to main. TECH_DESIGN §9 step 8.
 import { spawnSync } from 'node:child_process';
 import {
   cpSync,

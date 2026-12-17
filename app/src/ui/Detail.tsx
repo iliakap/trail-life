@@ -6,25 +6,50 @@ import { arrow, num, t, useLang } from '../i18n.ts';
 import type { RideShape, SearchHit, SectionGeometry } from '../protocol.ts';
 import type { DataClient } from '../worker/client.ts';
 import { detailModel, googleMapsLink, mapRides, type LatLon, type Step } from './detail.ts';
+import { Elevation } from './Elevation.tsx';
 import { clock, duration, km } from './format.ts';
-import { stopLabel } from './legs.ts';
+import { Icon } from './icons.tsx';
+import { LinePill } from './LegRow.tsx';
+import { rideBody, stopLabel } from './legs.ts';
+import { Times } from './Results.tsx';
+import { Swatch } from './TrailThumb.tsx';
 import { TrailName } from './TrailName.tsx';
 import { StarButton } from './Favourites.tsx';
 import { isFavourite, type Favourite } from './personal.ts';
+import { geometryOf } from './useGeometry.ts';
 import { Warnings } from './Warnings.tsx';
 
 // MapLibre is large: its own chunk, fetched when a detail view opens.
 const MapView = lazy(() => import('./MapView.tsx'));
 
-function StepList({ steps }: { steps: Step[] }) {
+function Timeline({ title, steps }: { title: string; steps: Step[] }) {
   return (
-    <ol>
-      {steps.map((s, i) => (
-        <li key={i} className={`step ${s.kind}`}>
-          {s.text}
-        </li>
-      ))}
-    </ol>
+    <section className="timeline-group">
+      <h3 className="section-title">{title}</h3>
+      <ol className="timeline">
+        {steps.map((s, i) => (
+          <li key={i} className={`step ${s.kind}`}>
+            <span className="step-time num">{clock(s.start)}</span>
+            <span className="step-rail" aria-hidden="true">
+              <span className="step-dot" />
+            </span>
+            <span className="step-body">
+              {s.ride ? (
+                <>
+                  <LinePill leg={s.ride} />
+                  <span className="step-text">{rideBody(s.ride)}</span>
+                </>
+              ) : (
+                <>
+                  <Icon name={s.kind === 'hike' ? 'hike' : 'walk'} className="step-icon" />
+                  <span className="step-text">{s.text}</span>
+                </>
+              )}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -69,8 +94,7 @@ export function Detail({
   useEffect(() => {
     let cancelled = false;
     setGeo({ status: 'loading' });
-    client
-      .sectionGeometry(hit.section, stopsOf(hit))
+    geometryOf(client, hit.section, stopsOf(hit))
       .then((geometry) => {
         if (!cancelled) setGeo({ status: 'ready', geometry });
       })
@@ -115,31 +139,35 @@ export function Detail({
   const others = family.filter((o) => o.section !== hit.section);
 
   return (
-    <section className="box detail" data-testid="detail">
-      <button type="button" className="back" name="back" onClick={onBack}>
-        <span className="flip" aria-hidden="true">
-          ←
-        </span>{' '}
+    <section className="detail" data-testid="detail">
+      <button type="button" className="back-button" name="back" onClick={onBack}>
+        <Icon name="back" />
         {t('detail.back')}
       </button>
-      <div className="detail-head">
-        <h2 className="detail-name">
-          <TrailName hit={hit} />
-        </h2>
-        <StarButton
-          starred={isFavourite(favourites, hit)}
-          onToggle={() => {
-            onToggleFavourite(hit);
-          }}
-        />
+      <div className="card detail-card">
+        <div className="detail-head">
+          <h2 className="detail-name">
+            <Swatch colour={hit.colour} />
+            <span>
+              <TrailName hit={hit} />
+            </span>
+          </h2>
+          <StarButton
+            starred={isFavourite(favourites, hit)}
+            onToggle={() => {
+              onToggleFavourite(hit);
+            }}
+          />
+        </div>
+        <p className="detail-facts num">
+          {km(hit.trailM)} · {t('results.climb', { m: num(Math.round(hit.climbM)) })} ·{' '}
+          <span className="nowrap">≈ {duration(hit.hikeMinutes)}</span>
+          {hit.isLoop && <> · {t('results.lap', { km: km(hit.pieceLengthM) })}</>}
+        </p>
+        <p className="detail-sub">{t('results.hikeNote')}</p>
+        <Times hit={hit} />
+        <Warnings hit={hit} date={date} />
       </div>
-      <p className="detail-facts">
-        {km(hit.trailM)} · {t('results.climb', { m: num(Math.round(hit.climbM)) })} ·{' '}
-        {t('results.hike', { d: duration(hit.hikeMinutes) })}
-        {hit.isLoop && <> · {t('results.lap', { km: km(hit.pieceLengthM) })}</>}
-      </p>
-
-      <Warnings hit={hit} date={date} />
 
       <div className="map-box">
         {geo.status === 'ready' && (
@@ -151,54 +179,56 @@ export function Detail({
         {geo.status === 'error' && <p className="hint">{t('map.failed')}</p>}
       </div>
 
-      <div className="legs" data-testid="legs">
-        <h3>{t('legs.out')}</h3>
-        <StepList steps={model.out} />
-        {!model.sameWay && (
-          <>
-            <h3>{t('legs.afterHike')}</h3>
-            <StepList steps={model.afterHike} />
-          </>
-        )}
-        <h3>{t(model.sameWay ? 'legs.wayHome' : 'legs.lastRide')}</h3>
-        <StepList steps={model.lastRide} />
+      {geo.status === 'ready' && (
+        <div className="card">
+          <Elevation geometry={geo.geometry} />
+        </div>
+      )}
+
+      <div className="card legs" data-testid="legs">
+        <Timeline title={t('legs.out')} steps={model.out} />
+        {!model.sameWay && <Timeline title={t('legs.afterHike')} steps={model.afterHike} />}
+        <Timeline
+          title={t(model.sameWay ? 'legs.wayHome' : 'legs.lastRide')}
+          steps={model.lastRide}
+        />
         <p className="hint">
           {t('detail.times', { leave: clock(hit.leaveHome), last: clock(hit.lastRideHome) })}
         </p>
       </div>
 
       {startC && endC && (
-        <div className="links">
-          <h3>{t('detail.openIn')}</h3>
-          <ul>
-            <li>
-              <a
-                href={googleMapsLink(origin, startC)}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="link-out"
-              >
-                {t('detail.googleOut', { stop: stopLabel(hit.startStop) })}
-              </a>
-            </li>
-            <li>
-              <a
-                href={googleMapsLink(endC, origin)}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="link-back"
-              >
-                {t('detail.googleBack', { stop: stopLabel(hit.endStop) })}
-              </a>
-            </li>
-          </ul>
+        <div className="card links">
+          <h3 className="section-title">{t('detail.openIn')}</h3>
+          <div className="link-buttons">
+            <a
+              className="button secondary"
+              href={googleMapsLink(origin, startC)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="link-out"
+            >
+              <span>{t('detail.googleOut', { stop: stopLabel(hit.startStop) })}</span>
+              <Icon name="external" />
+            </a>
+            <a
+              className="button secondary"
+              href={googleMapsLink(endC, origin)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="link-back"
+            >
+              <span>{t('detail.googleBack', { stop: stopLabel(hit.endStop) })}</span>
+              <Icon name="external" />
+            </a>
+          </div>
           <p className="hint">{t('detail.linkNote')}</p>
         </div>
       )}
 
       {others.length > 0 && (
-        <div className="others" data-testid="others">
-          <h3>{t('detail.others')}</h3>
+        <div className="card others" data-testid="others">
+          <h3 className="section-title">{t('detail.others')}</h3>
           <ul>
             {others.map((o) => (
               <li key={o.section}>
@@ -209,16 +239,18 @@ export function Detail({
                     onSwitch(o.section);
                   }}
                 >
-                  {t('results.option', {
-                    km: km(o.trailM),
-                    m: num(Math.round(o.climbM)),
-                    arrow: arrow(),
-                    d: duration(o.hikeMinutes),
-                    from: stopLabel(o.startStop),
-                    to: stopLabel(o.endStop),
-                    leave: clock(o.leaveHome),
-                    last: clock(o.lastRideHome),
-                  })}
+                  <span className="option-main num">
+                    <span className="option-route">
+                      <bdi>{stopLabel(o.startStop)}</bdi> {arrow()}{' '}
+                      <bdi>{stopLabel(o.endStop)}</bdi>
+                    </span>
+                    <span className="option-facts">
+                      {km(o.trailM)} · {t('results.climb', { m: num(Math.round(o.climbM)) })} · ≈{' '}
+                      {duration(o.hikeMinutes)} · {t('times.leave')} {clock(o.leaveHome)} ·{' '}
+                      {t('times.lastRide')} {clock(o.lastRideHome)}
+                    </span>
+                  </span>
+                  <Icon name="chevron" />
                 </button>
               </li>
             ))}

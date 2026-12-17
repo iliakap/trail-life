@@ -1,14 +1,14 @@
-// OpenStreetMap input for the trail build (DESIGN §3 "Trails", step 3).
+// OpenStreetMap input for the trail build (TECH_DESIGN §3 "Trails", step 3).
 //
 // - ensureOsmExtract(): download Geofabrik's Israel and Palestine extract into
 //   <cacheDir>/geofabrik/, reusing a copy younger than OSM_MAX_AGE_HOURS. Checked against
-//   Geofabrik's .md5 file. Never uses the Overpass server (DESIGN §3, "About Overpass").
+//   Geofabrik's .md5 file. Never uses the Overpass server (TECH_DESIGN §3, "About Overpass").
 // - readHikingRelations(): every `route=hiking` relation with the geometry of its way members,
 //   read from the .osm.pbf with osm-pbf-parser-node (pure JS, streaming) in three passes:
 //   relations (which ways), ways (which nodes), nodes (coordinates). The result is cached next
 //   to the extract as JSON, keyed by the extract's size and mtime, so re-runs skip the parse.
 //   It's written via a temp file and rename; an unreadable cache counts as a miss.
-// - readTrailFeatures(): built-up land (for the nature score, DESIGN §6.4) and the named
+// - readTrailFeatures(): built-up land (for the nature score, TECH_DESIGN §6.4) and the named
 //   streams, valleys, peaks, viewpoints and settlements (for generated names, §6.3), in three
 //   more passes, cached the same way in its own file.
 import { createHash } from 'node:crypto';
@@ -361,13 +361,13 @@ export async function readHikingRelations(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Features around the trails: built-up land (nature score, DESIGN §6.4) and named features for
-// generated trail names (DESIGN §6.3).
+// Features around the trails: built-up land (nature score, TECH_DESIGN §6.4) and named features for
+// generated trail names (TECH_DESIGN §6.3).
 
 const FEATURES_CACHE_NAME = 'israel-and-palestine-latest.features.json';
 const FEATURES_CACHE_VERSION = 5;
 
-/** `landuse` values that count as built-up land (DESIGN §6.4). */
+/** `landuse` values that count as built-up land (TECH_DESIGN §6.4). */
 export const BUILT_UP_LANDUSE: ReadonlySet<string> = new Set([
   'residential',
   'commercial',
@@ -375,7 +375,7 @@ export const BUILT_UP_LANDUSE: ReadonlySet<string> = new Set([
   'retail',
 ]);
 /**
- * `place` values whose polygons count as built-up land (DESIGN §6.4 "place polygons"): the
+ * `place` values whose polygons count as built-up land (TECH_DESIGN §6.4 "place polygons"): the
  * settlement kinds, not island, locality, region and the like.
  */
 export const BUILT_UP_PLACE: ReadonlySet<string> = new Set([
@@ -389,9 +389,9 @@ export const BUILT_UP_PLACE: ReadonlySet<string> = new Set([
   'city_block',
   'borough',
 ]);
-/** `waterway` values used for names (DESIGN §6.3, step 1). */
+/** `waterway` values used for names (TECH_DESIGN §6.3, step 1). */
 export const NAMED_WATERWAYS: ReadonlySet<string> = new Set(['stream', 'river', 'wadi']);
-/** `place` values of the settlements used for names (DESIGN §6.3 step 3, plus hamlet). */
+/** `place` values of the settlements used for names (TECH_DESIGN §6.3 step 3, plus hamlet). */
 export const NAMED_SETTLEMENTS: ReadonlySet<string> = new Set([
   'city',
   'town',
@@ -405,7 +405,7 @@ export const NAMED_SETTLEMENTS: ReadonlySet<string> = new Set([
 export type FeatureNames = { name: string; he?: string; en?: string };
 
 /**
- * Green land (DESIGN §6.4 as decided 2026-12-17, "green inside towns"): inside a settlement place
+ * Green land (TECH_DESIGN §6.4 as decided 2026-12-17, "green inside towns"): inside a settlement place
  * polygon (or an oversized built-up land use polygon, see trails/landuse.ts), a point on green
  * land counts as nature. leisure=park and landuse=grass (lawns) are not green (city parks such as
  * Yarkon Park stay urban); normal-sized built-up land use always wins.

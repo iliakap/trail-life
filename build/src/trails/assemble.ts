@@ -1,4 +1,4 @@
-// The trail build's core, without I/O: relations + stops + elevation -> Trails (DESIGN §5.2).
+// The trail build's core, without I/O: relations + stops + elevation -> Trails (TECH_DESIGN §5.2).
 //
 // Per relation: join its ways into lines (join.ts), leaving out side trails (SIDE_ROLES); every
 // line ≥ 1 km becomes a piece, sampled every 50 m with elevation and climb (profile.ts); access
@@ -49,7 +49,7 @@ export const SIDE_ROLES: ReadonlySet<string> = new Set([
   'connection',
 ]);
 
-/** Pieces shorter than this are dropped (DESIGN §7: "pieces ≥ 1 km"). */
+/** Pieces shorter than this are dropped (TECH_DESIGN §7: "pieces ≥ 1 km"). */
 export const MIN_PIECE_M = 1000;
 
 export type RelationInput = {
@@ -77,7 +77,7 @@ export type AssembleOptions = {
    */
   stopDepartures?: ArrayLike<number>;
   /**
-   * Built-up land (landuse.ts BuiltUpIndex). When given, every section gets natureShare (DESIGN
+   * Built-up land (landuse.ts BuiltUpIndex). When given, every section gets natureShare (TECH_DESIGN
    * §6.4); left out, none does.
    */
   builtUp?: { contains(lat: number, lon: number): boolean };
@@ -117,7 +117,7 @@ export type TrailStats = {
   stopsDropped: number;
   maxStopsInReach: number;
   generatedNames: number;
-  /** Shipped pieces by the recipe step that named them ('osm': a real name), DESIGN §6.3. */
+  /** Shipped pieces by the recipe step that named them ('osm': a real name), TECH_DESIGN §6.3. */
   nameLevels: Record<NameLevel, number>;
   /** The same for the English names (their recipe uses only features with name:en). */
   nameLevelsEn: Record<NameLevel, number>;

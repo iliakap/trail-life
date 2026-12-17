@@ -1,6 +1,6 @@
 # trail-transit
 
-Plan a trail hike you can reach and leave by public transport in Israel: the build step turns the Ministry of Transport GTFS feed and OpenStreetMap trail data into static files, and a static PWA runs RAPTOR in the browser to find journeys. See [DESIGN.md](DESIGN.md) for the full design and the build plan.
+Plan a trail hike you can reach and leave by public transport in Israel: the build step turns the Ministry of Transport GTFS feed and OpenStreetMap trail data into static files, and a static PWA runs RAPTOR in the browser to find journeys. See [TECH_DESIGN.md](TECH_DESIGN.md) for the full design and the build plan.
 
 ## Prerequisites
 

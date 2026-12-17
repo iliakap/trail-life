@@ -28,7 +28,7 @@ import { addDays } from './timetable.ts';
 const dir = testDataDir();
 const present = existsSync(join(dir, MANIFEST_FILE_NAME));
 const MAX_DAY_BYTES = 5_000_000;
-/** The shapes file is one download for every day (DESIGN §5.3): keep it well under 2 MB. */
+/** The shapes file is one download for every day (TECH_DESIGN §5.3): keep it well under 2 MB. */
 const MAX_SHAPES_BYTES = 2_000_000;
 
 const read = (path: string) => new Uint8Array(readFileSync(join(dir, path)));

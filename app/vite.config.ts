@@ -7,7 +7,7 @@ import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 /**
- * Dev only: serve the data folder at /data/ (DESIGN §4). Default `<repo root>/dist/data`,
+ * Dev only: serve the data folder at /data/ (TECH_DESIGN §4). Default `<repo root>/dist/data`,
  * override with TRAIL_DATA_DIR. Files are sent as they are (no Content-Encoding on .gz: the app
  * unpacks them itself).
  */
@@ -65,7 +65,7 @@ export default defineConfig({
   plugins: [
     react(),
     serveData(dataDir),
-    // Installable app + offline (DESIGN §4, §9 step 4). The worker is src/sw/sw.ts; the plugin
+    // Installable app + offline (TECH_DESIGN §4, §9 step 4). The worker is src/sw/sw.ts; the plugin
     // builds it and injects the app shell's file list. Registered by src/pwa.ts.
     VitePWA({
       strategies: 'injectManifest',

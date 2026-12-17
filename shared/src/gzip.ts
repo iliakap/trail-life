@@ -1,6 +1,6 @@
 // gzip, gunzip and SHA-256 using web-standard APIs available in both Node (>= 18) and browsers:
 // CompressionStream / DecompressionStream and crypto.subtle. All data files except
-// manifest.json are served gzipped (DESIGN §4) and unpacked with these.
+// manifest.json are served gzipped (TECH_DESIGN §4) and unpacked with these.
 //
 // The build may use node:zlib instead (e.g. gzipSync at level 9 for smaller files); the output
 // is standard gzip either way and gunzip() reads both.

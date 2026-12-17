@@ -1,4 +1,4 @@
-// Turn plain trips into a Timetable: group them into FIFO patterns (DESIGN §5.1).
+// Turn plain trips into a Timetable: group them into FIFO patterns (TECH_DESIGN §5.1).
 // Used by the timetable build (step 2) and by tests and sample data.
 import type { Timetable } from './timetable.ts';
 

@@ -1,4 +1,4 @@
-// Access points along a piece (DESIGN §5.2 "Access point", shared/trails.ts).
+// Access points along a piece (TECH_DESIGN §5.2 "Access point", shared/trails.ts).
 //
 // 1. Every stop within MAX_ACCESS_WALK_M walk (straight line × 1.3) of any sample point of the
 //    piece gets a candidate: the point closest to it.
@@ -22,7 +22,7 @@ import {
   type StopGrid,
 } from '@trail-transit/shared';
 
-/** Minimum spacing between access points along a piece, meters (DESIGN §5.2). */
+/** Minimum spacing between access points along a piece, meters (TECH_DESIGN §5.2). */
 export const ACCESS_SPACING_M = 500;
 
 export type StopLocations = {

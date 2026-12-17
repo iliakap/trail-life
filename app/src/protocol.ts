@@ -84,6 +84,14 @@ export type SectionGeometry = {
    * section, the points across the point where the stored line starts).
    */
   line: Float64Array;
+  /** Per point of `line`: meters walked from the section's first point. */
+  distM: Float64Array;
+  /**
+   * Per point of `line`: height relative to the first point, meters, from the piece's climb
+   * columns (climb up to the point minus descent, so small wiggles under the climb hysteresis
+   * are smoothed away). For the elevation profile.
+   */
+  elevM: Float64Array;
   /** Coordinates of the asked-for stops. */
   stops: { stop: number; lat: number; lon: number }[];
 };

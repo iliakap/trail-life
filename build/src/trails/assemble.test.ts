@@ -1,4 +1,4 @@
-// The trail build's core on a small made-up network, and the naming rules (DESIGN §6.3 MVP).
+// The trail build's core on a small made-up network, and the naming rules (TECH_DESIGN §6.3 MVP).
 import { describe, expect, it } from 'vitest';
 import {
   checkTrails,

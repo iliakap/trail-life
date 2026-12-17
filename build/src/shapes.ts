@@ -1,4 +1,4 @@
-// Route shapes build (DESIGN §5.3): GTFS shapes.txt + the trips' stop sequences ->
+// Route shapes build (TECH_DESIGN §5.3): GTFS shapes.txt + the trips' stop sequences ->
 // one polyline per consecutive stop pair -> shapes.bin.gz (format in shared/shapes.ts).
 //
 // For each distinct (shape_id, stop sequence) of the built days' trips:

@@ -1,4 +1,4 @@
-// `meta.json.gz`: names for stops and routes, shared by all days (DESIGN §4, step 2).
+// `meta.json.gz`: names for stops and routes, shared by all days (TECH_DESIGN §4, step 2).
 //
 // Gzipped UTF-8 JSON of a {@link Meta} object. Indexing is the contract:
 // - `meta.stops[s]` describes stop number s of the shared stop numbering (numbering.ts): stops

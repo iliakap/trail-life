@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion --
    Hot loops over typed arrays whose indexes are in range by construction (prepareTrails,
    checkTrails, checkDataset); `!` costs nothing at run time. */
-// One search (DESIGN §6.1), pure and DOM-free: the app's worker and Node tests call
+// One search (TECH_DESIGN §6.1), pure and DOM-free: the app's worker and Node tests call
 // searchHikes() with the same inputs and get the same result.
 //
 // 1. Origin stops: every stop within ORIGIN_RADIUS_M of the origin, with its walk.
@@ -27,7 +27,7 @@
 //    deadlines 53; an oracle with departures and deadlines every 10 minutes 55; no limit 85.
 // 4–5. Per section, every start stop × end stop pair of its two access points (scanSections):
 //    keep the pairs with the hike (walks included) in the hiking-time range and margin ≥ 0,
-//    and the best by score (sectionScore(), DESIGN §6.4), then the larger margin.
+//    and the best by score (sectionScore(), TECH_DESIGN §6.4), then the larger margin.
 //    (Choosing each end alone, as sectionTiming() does, can pick a stop whose walk pushes the
 //    hike out of range where another fits: Azrieli, Thursday, home by 23:00, 50 pieces vs 64.)
 //    Then one result per trail (OSM relation; a relation can be split into several pieces),
@@ -35,12 +35,12 @@
 //    MAX_OTHER_OPTIONS other sections of the same trail, on other stretches (otherOptions).
 // 6. Rebuild and tighten the journeys of those results only, and resolve names from meta.
 //
-// Score (DESIGN §6.4, first version):
+// Score (TECH_DESIGN §6.4, first version):
 //   nature × min(1, hike / desired) × hike / (hike + travel out + travel back),
 //   desired = the middle of the hiking range.
 // `nature` is the section's natureShare from the trails file: the share of its trail outside
-// built-up land in OSM (DESIGN §6.4). Sections under MIN_NATURE_SHARE are left out of the
-// search altogether (DESIGN §6.4's default), not just ranked low: the share is measured from
+// built-up land in OSM (TECH_DESIGN §6.4). Sections under MIN_NATURE_SHARE are left out of the
+// search altogether (TECH_DESIGN §6.4's default), not just ranked low: the share is measured from
 // land use, so a section under it really is mostly town.
 // A trails file without natureShare (built before it existed) gets a stop-density proxy
 // instead: 1 − the share of the section's trail with at least BUILT_UP_MIN_STOPS stops within
@@ -90,7 +90,7 @@ export const RESCORE_EXTRA_TRAILS = 5;
 export const OTHER_OPTION_MAX_OVERLAP = 0.5;
 
 /**
- * Sections with a natureShare (from the build's land use) below this are left out (DESIGN
+ * Sections with a natureShare (from the build's land use) below this are left out (TECH_DESIGN
  * §6.4: "sections under 50% nature are left out by default"). prepareTrails can lower it.
  */
 export const MIN_NATURE_SHARE = 0.5;
@@ -101,7 +101,7 @@ export const BUILT_UP_MIN_STOPS = 4;
 /** The proxy never goes below this, so a fully urban section still ranks (last). */
 export const NATURE_FLOOR = 0.1;
 
-/** Search inputs (DESIGN §1, §6.1). Times are minutes after midnight of `date`. */
+/** Search inputs (TECH_DESIGN §1, §6.1). Times are minutes after midnight of `date`. */
 export type SearchParams = {
   /** ISO service day, one of the manifest's days. */
   date: string;
@@ -113,7 +113,7 @@ export type SearchParams = {
   /** Allowed hiking time (Naismith, walks between stops and trail included), minutes. */
   hikeMinutes: { min: number; max: number };
   /**
-   * Personal pace (DESIGN Q10): scales every hiking minute (the walks to and from the trail and
+   * Personal pace (TECH_DESIGN Q10): scales every hiking minute (the walks to and from the trail and
    * the trail, Naismith × factor). 1.2 = "I take 20% longer". Default 1 (plain Naismith).
    */
   speedFactor?: number;
@@ -651,7 +651,7 @@ export type SectionScan = {
 };
 
 /**
- * The ranking score (DESIGN §6.4, first version; see the header):
+ * The ranking score (TECH_DESIGN §6.4, first version; see the header):
  * nature × min(1, hike / desired) × hike / (hike + travel out + travel back), all in minutes.
  * Hikes shorter than `desired` (the middle of the hiking range) lose in proportion; the travel
  * share favours hikes that are mostly hiking. `nature` is secNature (prepareTrails).

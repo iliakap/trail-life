@@ -1,4 +1,4 @@
-// Timetable build (DESIGN step 2): GTFS -> tt-YYYYMMDD.bin.gz per day + meta.json.gz + manifest data.
+// Timetable build (TECH_DESIGN step 2): GTFS -> tt-YYYYMMDD.bin.gz per day + meta.json.gz + manifest data.
 //
 // One shared stop numbering for all built days (numbering.ts): every stop used on any of the
 // days, in compareStopIds() order. Routes are numbered the same way across days (by route_id).

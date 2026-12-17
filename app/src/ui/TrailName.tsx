@@ -3,7 +3,7 @@ import type { SearchHit } from '../protocol.ts';
 
 /**
  * The name to show in the current language and whether it was generated (must be marked,
- * DESIGN §6.3). Hebrew shows the Hebrew name; English the English one, else the Hebrew one.
+ * TECH_DESIGN §6.3). Hebrew shows the Hebrew name; English the English one, else the Hebrew one.
  */
 export function displayName(h: SearchHit): { name: string; generated: boolean } {
   return getLang() === 'he' || h.nameEn === undefined

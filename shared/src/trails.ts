@@ -1,4 +1,4 @@
-// `trails.bin.gz`: trail pieces, access points and sections (DESIGN §5.2, step 3).
+// `trails.bin.gz`: trail pieces, access points and sections (TECH_DESIGN §5.2, step 3).
 //
 // ## Model
 //
@@ -12,7 +12,7 @@
 // - *Names*: `name` is the OSM `name` tag (local language, usually Hebrew); `nameEn` is English
 //   (OSM `name:en`), optional, and the UI falls back to `name` without it. Each has its own
 //   flag, `nameGenerated` / `nameEnGenerated`, set when that name was made up by the build
-//   (DESIGN §6.3) rather than taken from OSM; the UI must mark generated names. An unnamed
+//   (TECH_DESIGN §6.3) rather than taken from OSM; the UI must mark generated names. An unnamed
 //   relation's pieces are named from the features along them (build/src/trails/names.ts):
 //   "שביל אדום · נחל כזיב" / "Red trail · Nahal Kziv" (a stream or valley it runs along, else a
 //   peak or viewpoint within 1 km), "שביל כחול ליד צור הדסה" / "Blue trail near Tzur Hadassah"
@@ -20,7 +20,7 @@
 //   languages are made and both flagged as generated; every generated name starts with
 //   fallbackTrailName(colour, "").
 // - *natureShare* (optional, on every section or on none; the build sets it): the share of the
-//   section's trail outside built-up land in OSM (DESIGN §6.4), in steps of 0.01. Measured on
+//   section's trail outside built-up land in OSM (TECH_DESIGN §6.4), in steps of 0.01. Measured on
 //   the 50 m points, each standing for the stretch after it. The search leaves out sections
 //   under 0.5 (search.ts MIN_NATURE_SHARE); files without it get a stop-density proxy there.
 // - A closed *loop* (e.g. the Haifa Wadis Trail) is stored as a line that goes round once and
@@ -75,7 +75,7 @@ const MAGIC = [0x54, 0x54, 0x52, 0x4c]; // "TTRL"
 const FLAG_NATURE = 1;
 const COORD_SCALE = 1e5;
 
-// Build parameters from DESIGN §5.2, exported so the build and the app agree.
+// Build parameters from TECH_DESIGN §5.2, exported so the build and the app agree.
 /** Spacing of the sampled points along a piece, meters. */
 export const TRAIL_SAMPLE_STEP_M = 50;
 /** Farthest walk between a stop and its access point, meters (walking distance, i.e. ×1.3). */
@@ -86,7 +86,7 @@ export const MAX_STOPS_PER_ACCESS = 10;
 export const MIN_SECTION_M = 3000;
 export const MAX_SECTION_M = 25000;
 
-/** Naismith's rule (DESIGN §6.5): 15 min per km (4 km/h) plus 1 min per 10 m of climb. */
+/** Naismith's rule (TECH_DESIGN §6.5): 15 min per km (4 km/h) plus 1 min per 10 m of climb. */
 export function naismithMinutes(distanceM: number, climbM: number): number {
   return (distanceM / 1000) * 15 + climbM / 10;
 }
@@ -136,7 +136,7 @@ export type TrailPiece = {
   relationId: number;
   /** OSM `name` (local language, usually Hebrew), or a generated one. Never empty. */
   name: string;
-  /** True when `name` was generated (DESIGN §6.3); the UI must mark it as such. */
+  /** True when `name` was generated (TECH_DESIGN §6.3); the UI must mark it as such. */
   nameGenerated: boolean;
   /** English name: OSM `name:en`, or generated. Optional; the UI falls back to `name`. */
   nameEn?: string;
@@ -177,7 +177,7 @@ export type Section = {
   trailM: number;
   /** Climb along the trail in this direction, meters. */
   climbM: number;
-  /** Share of trail length outside built-up land, 0..1 in steps of 0.01 (DESIGN §6.4). */
+  /** Share of trail length outside built-up land, 0..1 in steps of 0.01 (TECH_DESIGN §6.4). */
   natureShare?: number;
 };
 
@@ -464,7 +464,7 @@ export type SectionTiming = {
 };
 
 /**
- * Time a section against forward/backward RAPTOR results (DESIGN §6.1 step 4).
+ * Time a section against forward/backward RAPTOR results (TECH_DESIGN §6.1 step 4).
  *
  * Over the `from` access point's stops it picks the one with the earliest
  *   trailStart = earliest[s] + naismithMinutes(walkM, 0)

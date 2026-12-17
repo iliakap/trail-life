@@ -1,4 +1,4 @@
-// Route shapes for the detail map: the binary format of `shapes.bin.gz` (DESIGN §5.3).
+// Route shapes for the detail map: the binary format of `shapes.bin.gz` (TECH_DESIGN §5.3).
 //
 // ## Keying: by stop pair, not by pattern
 //

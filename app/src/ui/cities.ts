@@ -1,7 +1,7 @@
 import { getLang } from '../i18n.ts';
 
 // Starting points to pick when geolocation isn't available (or not wanted). The MVP stand-in
-// for picking a point on the map (DESIGN §9 step 5). Coordinates are central stations or town
+// for picking a point on the map (TECH_DESIGN §9 step 5). Coordinates are central stations or town
 // centres, close enough that the stops within 1 km are the ones people would use.
 export type City = { id: string; name: string; nameHe: string; lat: number; lon: number };
 

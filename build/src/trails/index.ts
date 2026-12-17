@@ -1,4 +1,4 @@
-// The trail build (DESIGN step 3, MVP cut): OSM hiking relations + SRTM elevation + the stops
+// The trail build (TECH_DESIGN step 3, MVP cut): OSM hiking relations + SRTM elevation + the stops
 // of this build run's meta.json.gz -> trails.bin.gz.
 //
 // Call buildTrails() right after meta.json.gz is written (it needs the stop numbering and
@@ -90,9 +90,9 @@ export async function loadTrailInputs(options: {
 }): Promise<{
   osm: HikingRelationsResult;
   dem: Dem;
-  /** Built-up land, for natureShare (DESIGN §6.4). */
+  /** Built-up land, for natureShare (TECH_DESIGN §6.4). */
   builtUp: BuiltUpLand;
-  /** Named features, for generated names (DESIGN §6.3). */
+  /** Named features, for generated names (TECH_DESIGN §6.3). */
   nameFeatures: NameFeatureIndex;
   sources: { osm: SourceInfo; srtm: SourceInfo };
 }> {

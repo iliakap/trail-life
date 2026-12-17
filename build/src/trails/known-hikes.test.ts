@@ -1,6 +1,6 @@
 // Known hikes (build/test/known-hikes.json) against a real trails.bin.gz, when one has been
 // built (TRAIL_DATA_DIR, else <repo root>/dist/data; skipped otherwise, like output.test.ts):
-// trail distance within ±10% and climb within ±25% of the published figures (DESIGN step 3).
+// trail distance within ±10% and climb within ±25% of the published figures (TECH_DESIGN step 3).
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
