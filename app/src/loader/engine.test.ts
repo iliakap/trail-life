@@ -199,8 +199,8 @@ describe('fetchManifest', () => {
   it('fresh: bypasses caches with no-store and a cache-busting query', async () => {
     const sample = await sampleDataset();
     const seen: { url: string; cache: RequestCache | undefined }[] = [];
-    const fn = ((input: string | URL | Request, init?: RequestInit) => {
-      seen.push({ url: String(input), cache: init?.cache });
+    const fn = ((input: string, init?: RequestInit) => {
+      seen.push({ url: input, cache: init?.cache });
       return Promise.resolve(new Response(encodeManifest(sample.manifest) as BodyInit));
     }) as typeof fetch;
     await fetchManifest(MANIFEST_URL, fn);

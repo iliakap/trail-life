@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 
 const supported = (): boolean => import.meta.env.PROD && 'serviceWorker' in navigator;
+const isControlled = (): boolean => navigator.serviceWorker.controller !== null;
 
 /** Resolves with the registration, or undefined when there is no worker or registering failed. */
 let registration: Promise<ServiceWorkerRegistration | undefined> = Promise.resolve(undefined);
@@ -62,9 +63,9 @@ export function useUpdateReady(): boolean {
  * control again), when registering failed, or when there is no service worker support.
  */
 export async function whenControlled(timeoutMs = 4000): Promise<void> {
-  if (!supported() || navigator.serviceWorker.controller) return;
+  if (!supported() || isControlled()) return;
   const reg = await registration;
-  if (!reg || reg.active || navigator.serviceWorker.controller) return;
+  if (!reg || reg.active || isControlled()) return;
   await new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(timer);
