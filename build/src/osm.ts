@@ -365,7 +365,7 @@ export async function readHikingRelations(
 // generated trail names (DESIGN §6.3).
 
 const FEATURES_CACHE_NAME = 'israel-and-palestine-latest.features.json';
-const FEATURES_CACHE_VERSION = 1;
+const FEATURES_CACHE_VERSION = 2;
 
 /** `landuse` values that count as built-up land (DESIGN §6.4). */
 export const BUILT_UP_LANDUSE: ReadonlySet<string> = new Set([
@@ -425,6 +425,13 @@ export type TrailFeatures = {
   builtUp: BuiltUpArea[];
   lines: NamedLine[];
   points: NamedPoint[];
+  stats: {
+    /** Built-up multipolygon relations left out (multipolygonProblem), in all and by reason. */
+    skippedMultipolygons: number;
+    missing: number;
+    noOuter: number;
+    open: number;
+  };
 };
 
 type Tags = Readonly<Record<string, string | undefined>>;
@@ -478,7 +485,9 @@ export async function readTrailFeatures(
   const key = `${String(FEATURES_CACHE_VERSION)}:${String(st.size)}:${String(st.mtimeMs)}`;
   const summary = (f: TrailFeatures) =>
     `${String(f.builtUp.length)} built-up areas, ${String(f.lines.length)} named lines, ` +
-    `${String(f.points.length)} named points`;
+    `${String(f.points.length)} named points; ${String(f.stats.skippedMultipolygons)} built-up ` +
+    `multipolygons left out (${String(f.stats.missing)} with missing members, ` +
+    `${String(f.stats.noOuter)} without outer members, ${String(f.stats.open)} not closing into rings)`;
   if (options.useCache !== false && existsSync(cachePath)) {
     let cached: { key: string; result: TrailFeatures } | undefined;
     try {
@@ -503,7 +512,7 @@ export async function readTrailFeatures(
     return { builtUp, ...(kind && names ? { line: kind, names } : {}) };
   };
 
-  const rels: (Owner & { members: number[] })[] = [];
+  const rels: (Owner & { members: { ref: number; role: string }[] })[] = [];
   const memberWays = new Set<number>();
   await scan(pbfPath, { node: false, way: false, relation: ['type', ...FEATURE_KEYS] }, (item) => {
     if (item.type !== 'relation') return;
@@ -512,8 +521,10 @@ export async function readTrailFeatures(
     // only multipolygons are areas.
     const owner = classify(t, t?.type === 'multipolygon');
     if (!owner) return;
-    const members = item.members.filter((m) => m.type === 'way').map((m) => m.ref);
-    for (const w of members) memberWays.add(w);
+    const members = item.members
+      .filter((m) => m.type === 'way')
+      .map((m) => ({ ref: m.ref, role: m.role }));
+    for (const w of members) memberWays.add(w.ref);
     rels.push({ ...owner, members });
   });
   log(
@@ -605,19 +616,68 @@ export async function readTrailFeatures(
       w,
       [coordsOf(w.refs)].filter((c) => c.length >= 4),
     );
-  for (const r of rels)
-    add(
-      r,
-      r.members
-        .map((m) => wayRefs.get(m))
+  const skipped: Record<MultipolygonProblem, number> = { missing: 0, noOuter: 0, open: 0 };
+  for (const r of rels) {
+    const ringsOf = (members: readonly { ref: number }[]) =>
+      members
+        .map((m) => wayRefs.get(m.ref))
         .filter((refs): refs is number[] => refs !== undefined)
         .map(coordsOf)
-        .filter((c) => c.length >= 4),
-    );
-  const result: TrailFeatures = { builtUp, lines, points };
+        .filter((c) => c.length >= 4);
+    let owner: Owner = r;
+    if (r.builtUp) {
+      const problem = multipolygonProblem(
+        r.members.map((m) => ({ role: m.role, refs: wayRefs.get(m.ref) })),
+        (id) => {
+          const k = indexOf(id);
+          return k >= 0 && !Number.isNaN(nodeLat[k] ?? NaN);
+        },
+      );
+      if (problem) {
+        skipped[problem]++;
+        owner = { ...r, builtUp: false };
+      }
+    }
+    add(owner, ringsOf(r.members));
+  }
+  const result: TrailFeatures = {
+    builtUp,
+    lines,
+    points,
+    stats: {
+      skippedMultipolygons: skipped.missing + skipped.noOuter + skipped.open,
+      ...skipped,
+    },
+  };
   const tmp = `${cachePath}.${String(process.pid)}.tmp`;
   await writeFile(tmp, JSON.stringify({ key, result }));
   renameSync(tmp, cachePath);
   log(`OSM features: ${summary(result)} [${secs()} s], cached in ${cachePath}`);
   return result;
+}
+
+export type MultipolygonProblem = 'missing' | 'noOuter' | 'open';
+
+/**
+ * Why a built-up multipolygon can't be used as an area, or undefined when it can: a member way
+ * (or one of its nodes) is missing from the extract, it has no outer members (role "outer" or
+ * none), or its member ways don't close into rings (some way end node is shared by an odd number
+ * of way ends). The even-odd test in landuse.ts would read any of these as wrong land.
+ */
+export function multipolygonProblem(
+  members: readonly { role: string; refs: readonly number[] | undefined }[],
+  hasNode: (id: number) => boolean,
+): MultipolygonProblem | undefined {
+  if (members.length === 0) return 'missing';
+  const degree = new Map<number, number>();
+  let outer = 0;
+  for (const m of members) {
+    if (!m.refs || m.refs.length < 2 || !m.refs.every(hasNode)) return 'missing';
+    if (m.role === 'outer' || m.role === '') outer++;
+    for (const end of [m.refs[0] ?? -1, m.refs[m.refs.length - 1] ?? -1])
+      degree.set(end, (degree.get(end) ?? 0) + 1);
+  }
+  if (outer === 0) return 'noOuter';
+  for (const d of degree.values()) if (d % 2 !== 0) return 'open';
+  return undefined;
 }
