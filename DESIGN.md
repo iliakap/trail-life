@@ -106,10 +106,11 @@ Just the owner for now. The app is public on GitHub Pages, so it shows a disclai
 | `tt-YYYYMMDD.bin.gz` | one day's timetable, binary (§5.1)                                                       | **3.6 MB** gzip                              |
 | `meta.json.gz`       | stop names and codes (EN/HE), route names and agencies, shared by all days               | **about 0.5 MB** gzip                        |
 | `trails.bin.gz`      | trail pieces (geometry), sections, access points, names (§5.2)                           | geometry **0.27 MB** gzip, plus the sections |
+| `shapes.bin.gz`      | route shapes for the detail map: one polyline per consecutive stop pair (§5.3)           | **0.93 MB** gzip for 14 days                 |
 
 Stop numbering must be the same in every day file and in `meta.json` and `trails.bin`. So the build numbers **all stops used on any of the 14 days** once, and each day's file uses that numbering, even for stops with no service that day.
 
-The app downloads `manifest.json`, `meta`, `trails`, and only the timetable for the date you picked. All of them are cached by the service worker. Files are gzipped ahead of time and unpacked with `DecompressionStream('gzip')`, because GitHub Pages doesn't reliably compress binary files. Brotli would make the timetable 2.2 MB instead of 3.6 MB, but browsers can't reliably unpack it yet.
+The app downloads `manifest.json`, `meta`, `trails`, and only the timetable for the date you picked; `shapes` only when a detail view first opens. All of them are cached by the service worker. Files are gzipped ahead of time and unpacked with `DecompressionStream('gzip')`, because GitHub Pages doesn't reliably compress binary files. Brotli would make the timetable 2.2 MB instead of 3.6 MB, but browsers can't reliably unpack it yet.
 
 **Service worker (`app/src/sw/sw.ts`, built by `vite-plugin-pwa` in injectManifest mode).** The app shell is precached by Workbox. `manifest.json` and `version.txt` are network-first (4 s timeout, last answer as the fallback). The loader asks for each data file as `<file>?v=<first 16 hex of its sha256>`, so a new build is a new URL: data files are cache-first by URL, only the ones the app actually fetched (the days the user opened) are stored, and every fresh manifest evicts entries it no longer names. Map tiles (OpenTopoMap) get a runtime cache of at most 300 tiles and 7 days, never precached. On the very first visit the app waits (at most 4 s) for the worker to take control before fetching data, so that first load is cached too.
 
@@ -135,6 +136,13 @@ The app downloads `manifest.json`, `meta`, `trails`, and only the timetable for 
 - **Section:** (piece, start access point, end access point, direction) with the trail length, climb, walking distance at both ends, total walking distance, and Naismith minutes. Sections are 3–25 km of trail. Both directions are stored, because the climb differs.
 
 ---
+
+### 5.3 Route shapes (`shared/shapes.ts`, built by `build/shapes.ts`)
+
+- **Keyed by stop pair, not by pattern.** Pattern ids differ between day files, but the road between two consecutive stops doesn't. The file has one polyline per ordered pair of consecutive stops (a, b) that some trip of the built days rides, in the shared stop numbering. A ride from pattern position i to j is the pairs (s_i, s_i+1) … (s_j-1, s_j) joined: no per-stop offsets, no per-day mapping file, one file for all days. Many lines share a street's stop pairs, which is most of the deduplication.
+- **Matching:** per distinct (shape_id, stop sequence), each stop's candidates are the local minima of its distance to the shape within 150 m; a Viterbi pass picks candidates that never go back along the shape with the least total distance (loop lines, a stop served twice). Each pair's cut is simplified (Douglas–Peucker, 10 m) and quantized to 1e-5° (delta + varint). A pair two trips drive differently gets the polyline of the most trip-days; a cut more than 4× the straight line (+1.5 km) is dropped.
+- **Fallback:** a pair with no polyline (no shape in the feed, or the stops are far from it) is drawn straight. Israel Railways trips have **no `shape_id`** in the MOT feed, so trains are straight.
+- Measured on 14 days from 2026-12-17: 50,903 pairs, 0.93 MB gzip; 95.0% of patterns fully along shapes, 3.6% partly; a stop is a median 5.0 m (p95 5.5 m) from its point on the shape; the step takes about 7 s of the build.
 
 ## 6. Algorithms
 
@@ -420,7 +428,7 @@ Subagents can do the work. Each one starts cold, reads this document and the cod
 
 ### Step 7: Detail view [post-MVP]
 
-- MapLibre with a terrain and trail map style: the section line, start and end markers, the stops, the walks to and from them (dashed), and the transit legs as straight lines (shapes from `shapes.txt` later).
+- MapLibre with a terrain and trail map style: the section line, start and end markers, the stops, the walks to and from them (dashed), and the transit legs along their route shapes (§5.3; straight where there is none, walks always straight and dashed).
 - The leg list: walk → line N (operator) from X at HH:MM → … → hike (km, +m, h) → … → home HH:MM.
 - Other sections from the same group.
 - A link to open the transit legs in Google Maps or Moovit.

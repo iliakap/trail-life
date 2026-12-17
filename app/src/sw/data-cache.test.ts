@@ -14,6 +14,7 @@ const day2 = { date: '2026-12-16', file: file('tt-20261216.bin.gz', 'd') };
 const manifest = {
   meta: file('meta.json.gz', 'a'),
   trails: file('trails.bin.gz', 'b'),
+  shapes: file('shapes.bin.gz', 'e'),
   days: [day1, day2],
 };
 
@@ -26,9 +27,11 @@ describe('dataFileUrl', () => {
 });
 
 describe('manifestDataUrls', () => {
-  it('lists meta, trails and every day', () => {
+  it('lists meta, trails, shapes and every day', () => {
     const urls = manifestDataUrls(MANIFEST_URL, manifest);
-    expect(urls.size).toBe(4);
+    expect(urls.size).toBe(5);
+    // Shapes are fetched lazily, but once cached they must survive a fresh manifest's prune.
+    expect(urls.has(dataFileUrl(MANIFEST_URL, manifest.shapes))).toBe(true);
     expect(urls.has(dataFileUrl(MANIFEST_URL, day2.file))).toBe(true);
   });
 

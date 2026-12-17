@@ -16,6 +16,11 @@ import {
   isoToDateNumber,
   META_FILE_NAME,
   MANIFEST_VERSION,
+  encodeShapes,
+  findPair,
+  quantize,
+  decodeShapes,
+  SHAPES_FILE_NAME,
   NO_DROPOFF,
   NO_PICKUP,
   stopNumberingId,
@@ -31,6 +36,7 @@ import {
 } from '@trail-transit/shared';
 import { log } from './cache.ts';
 import { ensureGtfs, loadTranslations, streamCsv, translationKey } from './gtfs.ts';
+import { loadShapes, PairCollector, type ShapeStats } from './shapes.ts';
 import { addBoardableDepartures } from './trails/departures.ts';
 
 export type TimetableOptions = {
@@ -52,6 +58,14 @@ export type TimetableResult = {
    * (trails/departures.ts): how well each stop is served, for the trail build.
    */
   stopDepartures: Float64Array;
+  /** Route shapes (shapes.ts): how the stops matched, and per day the patterns drawn along a shape. */
+  shapeStats: ShapeStats & {
+    bytes: number;
+    days: { date: string; patterns: number; fullyShaped: number; partlyShaped: number }[];
+    /** Train patterns (route_type 2) over all days, and those fully drawn along a shape. */
+    trainPatterns: number;
+    trainFullyShaped: number;
+  };
 };
 
 const gz = (bytes: Uint8Array) => new Uint8Array(gzipSync(bytes, { level: 9 }));
@@ -204,7 +218,8 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
   const routeList: string[] = [];
   const tripRoute: number[] = [];
   const tripMask: number[] = [];
-  await streamCsv(file('trips.txt'), ['route_id', 'service_id', 'trip_id'], (f, ix) => {
+  const tripShape: string[] = [];
+  await streamCsv(file('trips.txt'), ['route_id', 'service_id', 'trip_id', 'shape_id'], (f, ix) => {
     const service = f[ix[1] ?? 0] ?? '';
     let mask = 0;
     activeServices.forEach((s, d) => {
@@ -221,6 +236,7 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
     tripIndex.set(f[ix[2] ?? 0] ?? '', tripRoute.length);
     tripRoute.push(r);
     tripMask.push(mask);
+    tripShape.push(f[ix[3] ?? 0] ?? '');
   });
   const tripTotal = tripRoute.length;
   log(`${String(tripTotal)} trips on the ${String(dates.length)} days`);
@@ -428,8 +444,61 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
   const stopLat = stops.map((s) => s.lat);
   const stopLon = stops.map((s) => s.lon);
 
-  // 6. One timetable per day.
+  // 6. Route shapes: one polyline per consecutive stop pair (shapes.ts), for all days at once.
+  const shapeJobs = new Map<string, { shape: string; stops: number[]; weight: number }>();
+  let tripDaysWithShape = 0;
+  let tripDaysWithoutShape = 0;
+  const shapeIds = new Set<string>();
+  for (const t of usable) {
+    const id = tripShape[t] ?? '';
+    if (id !== '') shapeIds.add(id);
+  }
+  const shapeLines = await loadShapes(file('shapes.txt'), shapeIds);
+  for (const t of usable) {
+    let days = 0;
+    for (let m = tripMask[t] ?? 0; m; m &= m - 1) days++;
+    const id = tripShape[t] ?? '';
+    if (!shapeLines.has(id)) {
+      tripDaysWithoutShape += days;
+      continue;
+    }
+    tripDaysWithShape += days;
+    const seq: number[] = [];
+    for (let i = first[t] ?? 0; i < (first[t + 1] ?? 0); i++)
+      seq.push(stopNumberOf[evStopA[order[i] ?? 0] ?? 0] ?? 0);
+    const key = `${id}|${seq.join('.')}`;
+    const job = shapeJobs.get(key);
+    if (job) job.weight += days;
+    else shapeJobs.set(key, { shape: id, stops: seq, weight: days });
+  }
+  const collector = new PairCollector(stopLat, stopLon);
+  // Sorted keys: the collector's result doesn't depend on the order, but its ties are by text.
+  for (const key of [...shapeJobs.keys()].sort()) {
+    const job = shapeJobs.get(key);
+    const line = job ? shapeLines.get(job.shape) : undefined;
+    if (job && line) collector.add(line, job.stops, job.weight);
+  }
+  shapeLines.clear();
+  const { pairs, stats: pairStats } = collector.finish();
   await mkdir(outDir, { recursive: true });
+  const shapesRaw = encodeShapes(numbering, stopLat.map(quantize), stopLon.map(quantize), pairs);
+  const shapesServed = gz(shapesRaw);
+  await writeFile(join(outDir, SHAPES_FILE_NAME), shapesServed);
+  const shapesFile = await describeFile(SHAPES_FILE_NAME, shapesServed);
+  const shapes = decodeShapes(shapesRaw);
+  log(
+    `shapes: ${String(pairStats.jobs)} (shape, stop sequence) matched, ` +
+      `trip-days with a shape ${String(tripDaysWithShape)}, without ${String(tripDaysWithoutShape)}; ` +
+      `stops matched ${String(pairStats.stopsMatched)}, too far ${String(pairStats.stopsUnmatched)} ` +
+      `(stop to shape: median ${pairStats.medianStopMeters.toFixed(1)} m, p95 ${pairStats.p95StopMeters.toFixed(1)} m); ` +
+      `${String(pairStats.pairs)} stop pairs (${String(pairStats.contestedPairs)} with more than one line, ` +
+      `${String(pairStats.detours)} detours dropped), ${(shapesServed.length / 1e6).toFixed(2)} MB gzip`,
+  );
+  const shapeDays: TimetableResult['shapeStats']['days'] = [];
+  let trainPatterns = 0;
+  let trainFullyShaped = 0;
+
+  // 7. One timetable per day.
   const days: Manifest['days'] = [];
   const stopDepartures = new Float64Array(stops.length);
   for (const [d, iso] of dates.entries()) {
@@ -458,6 +527,26 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
       trips: inputs,
     });
     addBoardableDepartures(tt, stopDepartures);
+    {
+      // How many of the day's patterns the shapes draw: every stop pair, some, or none.
+      const P = tt.patternStopStart.length - 1;
+      let full = 0;
+      let part = 0;
+      for (let p = 0; p < P; p++) {
+        const lo = tt.patternStopStart[p] ?? 0;
+        const hi = tt.patternStopStart[p + 1] ?? 0;
+        let found = 0;
+        for (let i = lo; i + 1 < hi; i++)
+          if (findPair(shapes, tt.patternStops[i] ?? 0, tt.patternStops[i + 1] ?? 0) >= 0) found++;
+        if (found === hi - lo - 1) full++;
+        else if (found > 0) part++;
+        if (routes[tt.tripRoute[tt.patternTripStart[p] ?? 0] ?? 0]?.type === 2) {
+          trainPatterns++;
+          if (found === hi - lo - 1) trainFullyShaped++;
+        }
+      }
+      shapeDays.push({ date: iso, patterns: P, fullyShaped: full, partlyShaped: part });
+    }
     const served = gz(encodeTimetable(tt));
     const name = dayFileName(iso);
     await writeFile(join(outDir, name), served);
@@ -493,6 +582,24 @@ export async function buildTimetables(options: TimetableOptions): Promise<Timeta
     routeCount: routes.length,
     days,
     meta: metaFile,
+    shapes: shapesFile,
   };
-  return { outDir, meta, manifest, stopDepartures };
+  const shapeStats = {
+    ...pairStats,
+    tripDaysWithShape,
+    tripDaysWithoutShape,
+    bytes: shapesServed.length,
+    days: shapeDays,
+    trainPatterns,
+    trainFullyShaped,
+  };
+  const full = shapeDays.reduce((n, d) => n + d.fullyShaped, 0);
+  const part = shapeDays.reduce((n, d) => n + d.partlyShaped, 0);
+  const all = shapeDays.reduce((n, d) => n + d.patterns, 0);
+  log(
+    `shapes over the days: ${String(full)}/${String(all)} patterns drawn along shapes ` +
+      `(${((100 * full) / all).toFixed(1)}%), ${String(part)} partly; ` +
+      `trains ${String(trainFullyShaped)}/${String(trainPatterns)}`,
+  );
+  return { outDir, meta, manifest, stopDepartures, shapeStats };
 }

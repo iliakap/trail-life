@@ -3,6 +3,8 @@ import type { Manifest } from '@trail-transit/shared';
 import type {
   LoadProgress,
   LoadSummary,
+  RideRef,
+  RideShape,
   SearchParams,
   SearchResult,
   SectionGeometry,
@@ -41,6 +43,11 @@ export type DataClient = {
   sectionGeometry(section: number, stops: readonly number[]): Promise<SectionGeometry>;
   /** Which of the OSM relation ids the loaded trails have (needs a loaded day). */
   knownRelations(ids: readonly number[]): Promise<number[]>;
+  /**
+   * The rides' lines along the route shapes (detail view). The first call downloads the shapes
+   * file. Rejects when it can't be had (the caller keeps straight lines).
+   */
+  rideShapes(date: string, rides: readonly RideRef[]): Promise<(RideShape | null)[]>;
   dispose(): void;
 };
 
@@ -132,6 +139,16 @@ export function createDataClient(
     async knownRelations(ids) {
       const r = await request((id) => ({ type: 'knownRelations', id, ids: [...ids] }));
       if (r.type === 'knownRelations') return r.ids;
+      throw unexpected(r);
+    },
+    async rideShapes(date, rides) {
+      const r = await request((id) => ({
+        type: 'rideShapes',
+        id,
+        date,
+        rides: rides.map(({ pattern, fromPos, toPos }) => ({ pattern, fromPos, toPos })),
+      }));
+      if (r.type === 'rideShapes') return r.shapes;
       throw unexpected(r);
     },
     dispose() {

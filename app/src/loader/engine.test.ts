@@ -1,6 +1,11 @@
 import {
   buildIndex,
+  describeFile,
   encodeManifest,
+  encodeShapes,
+  gzip,
+  quantize,
+  SHAPES_FILE_NAME,
   prepareTrails,
   searchHikes,
   type Manifest,
@@ -192,6 +197,81 @@ describe('DataEngine errors', () => {
     const { engine } = await setup((m) => ({ ...m, numbering: '0123456789abcdef' }));
     await engine.load('2026-12-15', noProgress).catch(() => undefined);
     expect(() => engine.state).toThrow();
+  });
+});
+
+describe('DataEngine.rideShapes', () => {
+  /** A shapes file with a bent polyline for every stop pair of the first day's pattern 0. */
+  async function withShapes(m: Manifest, files: Map<string, Uint8Array>, numbering?: string) {
+    const sample = await sampleDataset();
+    const tt = sample.days[0];
+    if (!tt) throw new Error('no day');
+    const stops = [...tt.patternStops.subarray(tt.patternStopStart[0], tt.patternStopStart[1])];
+    const qLat = sample.meta.stops.map((s) => quantize(s.lat));
+    const qLon = sample.meta.stops.map((s) => quantize(s.lon));
+    const pairs = stops.slice(1).map((b, i) => {
+      const a = stops[i] ?? 0;
+      const la = qLat[a] ?? 0;
+      const lb = qLat[b] ?? 0;
+      const oa = qLon[a] ?? 0;
+      const ob = qLon[b] ?? 0;
+      return {
+        a,
+        b,
+        lat: [la, Math.round((la + lb) / 2) + 100, lb],
+        lon: [oa, Math.round((oa + ob) / 2), ob],
+      };
+    });
+    const bytes = await gzip(encodeShapes(numbering ?? m.numbering, qLat, qLon, pairs));
+    files.set(SHAPES_FILE_NAME, bytes);
+    return { ...m, shapes: await describeFile(SHAPES_FILE_NAME, bytes) };
+  }
+
+  it('downloads the shapes on the first call only, never while loading', async () => {
+    const { net, engine, sample } = await setup();
+    const files = new Map(sample.files);
+    const manifest = await withShapes(structuredClone(sample.manifest), files);
+    const fetchNet = fakeFetch(files);
+    const e = new DataEngine({
+      manifestUrl: MANIFEST_URL,
+      manifest,
+      verifyHashes: true,
+      fetch: fetchNet.fn,
+    });
+    await e.load('2026-12-15', noProgress);
+    expect(fetchNet.requested).not.toContain(SHAPES_FILE_NAME);
+    const n =
+      (sample.days[0]?.patternStopStart[1] ?? 0) - (sample.days[0]?.patternStopStart[0] ?? 0);
+    const ride = { pattern: 0, fromPos: 0, toPos: n - 1 };
+    const [shape] = await e.rideShapes('2026-12-15', [ride]);
+    expect(shape).toMatchObject({ shaped: n - 1, straight: 0 });
+    expect(shape?.line.length).toBe(2 * (2 * (n - 1) + 1));
+    await e.rideShapes('2026-12-15', [ride, { pattern: 0, fromPos: 1, toPos: n - 1 }]);
+    expect(fetchNet.requested.filter((p) => p === SHAPES_FILE_NAME)).toHaveLength(1);
+    // Another day's pattern ids mean nothing here; a bad position neither.
+    expect(await e.rideShapes('2026-12-16', [ride])).toEqual([null]);
+    expect(await e.rideShapes('2026-12-15', [{ pattern: 0, fromPos: 0, toPos: n }])).toEqual([
+      null,
+    ]);
+    // Without shapes in the manifest: straight lines, nothing fetched.
+    await engine.load('2026-12-15', noProgress);
+    const [straight] = await engine.rideShapes('2026-12-15', [ride]);
+    expect(straight).toMatchObject({ shaped: 0, straight: n - 1 });
+    expect(net.requested).not.toContain(SHAPES_FILE_NAME);
+  });
+
+  it('refuses shapes from another build (numbering)', async () => {
+    const sample = await sampleDataset();
+    const files = new Map(sample.files);
+    const manifest = await withShapes(structuredClone(sample.manifest), files, 'ffffffffffffffff');
+    const e = new DataEngine({
+      manifestUrl: MANIFEST_URL,
+      manifest,
+      verifyHashes: true,
+      fetch: fakeFetch(files).fn,
+    });
+    await e.load('2026-12-15', noProgress);
+    await expect(e.rideShapes('2026-12-15', [])).rejects.toMatchObject({ kind: 'consistency' });
   });
 });
 

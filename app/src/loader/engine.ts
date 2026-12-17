@@ -6,10 +6,12 @@ import {
   checkDataset,
   decodeManifest,
   decodeMeta,
+  decodeShapes,
   decodeTimetable,
   decodeTrails,
   FormatError,
   gunzip,
+  legPath,
   patternCount,
   prepareTrails,
   searchHikes,
@@ -21,6 +23,7 @@ import {
   type Timetable,
   type TimetableIndex,
   type PreparedTrails,
+  type Shapes,
   type Trails,
 } from '@trail-transit/shared';
 import type {
@@ -28,6 +31,8 @@ import type {
   LoadProgress,
   LoadStage,
   LoadSummary,
+  RideRef,
+  RideShape,
   SearchParams,
   SearchResult,
   SectionGeometry,
@@ -105,6 +110,8 @@ export class DataEngine {
   #index: TimetableIndex | undefined;
   #date: string | undefined;
   #summary: LoadSummary | undefined;
+  /** Route shapes: fetched on the first rideShapes() (a detail view), never by load(). */
+  #shapes: Promise<Shapes | undefined> | undefined;
 
   constructor(opts: EngineOptions) {
     this.#opts = opts;
@@ -118,16 +125,16 @@ export class DataEngine {
     return { meta: this.#meta, trails: this.#trails, index: this.#index, date: this.#date };
   }
 
-  /** Download one file, check it and unpack it. Reports download progress. */
+  /** Download one file, check it and unpack it. Reports download progress (not for shapes). */
   async #fetchFile(
-    stage: LoadStage,
+    stage: LoadStage | 'shapes',
     file: DataFile,
     onProgress: ProgressFn,
     counter: { bytes: number },
   ): Promise<Uint8Array> {
     const url = dataFileUrl(this.#opts.manifestUrl, file);
     const report = (loaded: number, done: boolean) => {
-      onProgress({ stage, loaded, total: file.bytes, done });
+      if (stage !== 'shapes') onProgress({ stage, loaded, total: file.bytes, done });
     };
     report(0, false);
     let packed: Uint8Array;
@@ -283,6 +290,62 @@ export class DataEngine {
   sectionGeometry(section: number, stops: readonly number[]): SectionGeometry {
     if (!this.#meta || !this.#trails) throw new LoadError('unknown', 'No trails loaded');
     return sectionGeometry(this.#trails, this.#meta, section, stops);
+  }
+
+  /** The shapes file, fetched once (a failed fetch is retried on the next call). */
+  #loadShapes(): Promise<Shapes | undefined> {
+    const file = this.#opts.manifest.shapes;
+    if (!file) return Promise.resolve(undefined);
+    this.#shapes ??= (async () => {
+      const bytes = await this.#fetchFile('shapes', file, () => undefined, { bytes: 0 });
+      const shapes = this.#decode(file.path, () => decodeShapes(bytes));
+      const problems = checkDataset(this.#opts.manifest, undefined, undefined, undefined, shapes);
+      if (problems.length > 0) throw new LoadError('consistency', problems.join('; '));
+      return shapes;
+    })().catch((e: unknown) => {
+      this.#shapes = undefined;
+      throw e;
+    });
+    return this.#shapes;
+  }
+
+  /**
+   * The lines of some rides of a result of `date` along the route shapes (detail view): each
+   * ride's stops from the day's pattern, joined by the stored stop-pair polylines, straight where
+   * a pair has none (or the build had no shapes). Null for every ride when `date` isn't the
+   * loaded day (its pattern ids mean nothing in another day file).
+   */
+  async rideShapes(date: string, rides: readonly RideRef[]): Promise<(RideShape | null)[]> {
+    const shapes = await this.#loadShapes();
+    if (date !== this.#date || !this.#index || !this.#meta) return rides.map(() => null);
+    const { tt } = this.#index;
+    const { stopLat, stopLon } = this.#stopCoords(this.#meta);
+    const P = tt.patternStopStart.length - 1;
+    return rides.map((r) => {
+      const base = tt.patternStopStart[r.pattern] ?? 0;
+      const n = (tt.patternStopStart[r.pattern + 1] ?? 0) - base;
+      if (!(
+        r.pattern >= 0 &&
+        r.pattern < P &&
+        r.fromPos >= 0 &&
+        r.fromPos < r.toPos &&
+        r.toPos < n
+      ))
+        return null;
+      const stops = tt.patternStops.subarray(base + r.fromPos, base + r.toPos + 1);
+      const p = legPath(shapes, stops, stopLat, stopLon);
+      return { line: Float64Array.from(p.line), shaped: p.shaped, straight: p.straight };
+    });
+  }
+
+  #coords: { stopLat: Float64Array; stopLon: Float64Array } | undefined;
+  /** meta's stop coordinates (degrees, rounded to 1e-5° like the shapes file expects). */
+  #stopCoords(meta: Meta): { stopLat: Float64Array; stopLon: Float64Array } {
+    this.#coords ??= {
+      stopLat: Float64Array.from(meta.stops, (s) => s.lat),
+      stopLon: Float64Array.from(meta.stops, (s) => s.lon),
+    };
+    return this.#coords;
   }
 }
 

@@ -3,9 +3,9 @@
 // (App.tsx keeps the open section in the URL hash, so the browser's back button closes it).
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { arrow, num, t, useLang } from '../i18n.ts';
-import type { SearchHit, SectionGeometry } from '../protocol.ts';
+import type { RideShape, SearchHit, SectionGeometry } from '../protocol.ts';
 import type { DataClient } from '../worker/client.ts';
-import { detailModel, googleMapsLink, type LatLon, type Step } from './detail.ts';
+import { detailModel, googleMapsLink, mapRides, type LatLon, type Step } from './detail.ts';
 import { clock, duration, km } from './format.ts';
 import { stopLabel } from './legs.ts';
 import { TrailName } from './TrailName.tsx';
@@ -82,6 +82,27 @@ export function Detail({
     };
   }, [client, hit]);
 
+  // The rides along their route shapes: fetched after the geometry (the first time, the shapes
+  // file downloads), so the map shows straight lines until then, or for good if it fails.
+  const [rideShapes, setRideShapes] = useState<(RideShape | null)[] | undefined>(undefined);
+  const ready = geo.status === 'ready';
+  useEffect(() => {
+    setRideShapes(undefined);
+    if (!ready) return;
+    let cancelled = false;
+    client
+      .rideShapes(date, mapRides(hit))
+      .then((shapes) => {
+        if (!cancelled) setRideShapes(shapes);
+      })
+      .catch((e: unknown) => {
+        console.warn('route shapes unavailable; transit legs drawn straight', e);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, hit, date, ready]);
+
   // The step texts are in the current language.
   const lang = useLang();
   const model = useMemo(() => detailModel(hit), [hit, lang]);
@@ -123,7 +144,7 @@ export function Detail({
       <div className="map-box">
         {geo.status === 'ready' && (
           <Suspense fallback={<div className="map map-wait">{t('map.loading')}</div>}>
-            <MapView hit={hit} geometry={geo.geometry} origin={origin} />
+            <MapView hit={hit} geometry={geo.geometry} origin={origin} rideShapes={rideShapes} />
           </Suspense>
         )}
         {geo.status === 'loading' && <div className="map map-wait">{t('map.loading')}</div>}

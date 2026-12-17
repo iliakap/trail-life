@@ -88,6 +88,15 @@ export type SectionGeometry = {
   stops: { stop: number; lat: number; lon: number }[];
 };
 
+/** Where a ride is in the day's timetable (SearchRideLeg's fields). */
+export type RideRef = { pattern: number; fromPos: number; toPos: number };
+
+/**
+ * A ride's line along the route shape (shapes.ts legPath), lat, lon, lat, lon, ...: stop pairs
+ * with a stored polyline follow it, the others are straight. `shaped`/`straight` count them.
+ */
+export type RideShape = { line: Float64Array; shaped: number; straight: number };
+
 export type WorkerErrorInfo = { kind: ErrorKind; message: string };
 
 /**
@@ -103,7 +112,12 @@ export type WorkerRequest =
   /** The geometry of `section` and the coordinates of `stops` (stop numbers). Never skipped. */
   | { type: 'sectionGeometry'; id: number; section: number; stops: number[] }
   /** Which of these OSM relation ids the loaded trails still have. Never skipped. */
-  | { type: 'knownRelations'; id: number; ids: number[] };
+  | { type: 'knownRelations'; id: number; ids: number[] }
+  /**
+   * The rides' lines along the route shapes, for the rides of a result of `date` (pattern ids
+   * are per day). The first one downloads the shapes file. Never skipped.
+   */
+  | { type: 'rideShapes'; id: number; date: string; rides: RideRef[] };
 
 /** Worker -> main thread. */
 export type WorkerResponse =
@@ -112,4 +126,6 @@ export type WorkerResponse =
   | { type: 'searchResult'; id: number; result: SearchResult }
   | { type: 'sectionGeometry'; id: number; geometry: SectionGeometry }
   | { type: 'knownRelations'; id: number; ids: number[] }
+  /** One per ride asked for; null when it can't be drawn (another day is loaded now). */
+  | { type: 'rideShapes'; id: number; shapes: (RideShape | null)[] }
   | { type: 'error'; id: number; error: WorkerErrorInfo };
