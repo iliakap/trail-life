@@ -451,6 +451,7 @@ export function sectionPairReference(
   hikeMax: number,
   nature: number,
   minNatureShare = MIN_NATURE_SHARE,
+  speedFactor = 1,
 ): SectionPair | null {
   if (
     section.natureShare !== undefined &&
@@ -465,7 +466,7 @@ export function sectionPairReference(
     for (const b of trails.accessPoints[section.to]?.stops ?? []) {
       const l = back.time[b.stop];
       if (l === undefined || l === UNREACHED_BACKWARD) continue;
-      const hike = naismithMinutes(section.trailM + a.walkM + b.walkM, section.climbM);
+      const hike = naismithMinutes(section.trailM + a.walkM + b.walkM, section.climbM) * speedFactor;
       const margin = l - e - hike;
       if (hike < hikeMin || hike > hikeMax || margin < 0) continue;
       const travelOut = e - (out.home[a.stop] ?? NaN);

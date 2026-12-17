@@ -112,6 +112,11 @@ export type SearchParams = {
   maxTransportMinutes: number;
   /** Allowed hiking time (Naismith, walks between stops and trail included), minutes. */
   hikeMinutes: { min: number; max: number };
+  /**
+   * Personal pace (DESIGN Q10): scales every hiking minute (the walks to and from the trail and
+   * the trail, Naismith × factor). 1.2 = "I take 20% longer". Default 1 (plain Naismith).
+   */
+  speedFactor?: number;
   /** Be home by this time. Default: no deadline within the service day. */
   homeBy?: number;
   /** Most results. Default DEFAULT_RESULT_LIMIT. */
@@ -585,6 +590,7 @@ export function scanSections(
   back: StopTimes,
   hikeMin: number,
   hikeMax: number,
+  speedFactor = 1,
 ): SectionScan {
   const { apStart, apStop, apWalkM, secFrom, secTo, secTrailM, secClimbM, secNature } = prep;
   const desired = (hikeMin + hikeMax) / 2;
@@ -654,7 +660,7 @@ export function scanSections(
       const tout = outTravel[kf]!;
       for (let y = t0; y < t1; y++) {
         const kt = toList[y]!;
-        const h = naismithMinutes(trailM + wf + apWalkM[kt]!, climbM);
+        const h = naismithMinutes(trailM + wf + apWalkM[kt]!, climbM) * speedFactor;
         if (h < hikeMin || h > hikeMax) continue;
         const m = backT[kt]! - e - h;
         if (m < 0) continue;
@@ -1141,7 +1147,7 @@ export function searchHikes(
   // 4–5. Sections: hiking range, margin, then the best per trail (OSM relation).
   t = now();
   const range = params.hikeMinutes;
-  const scan = scanSections(prep, fwd, bwd, range.min, range.max);
+  const scan = scanSections(prep, fwd, bwd, range.min, range.max, params.speedFactor);
   const { secPiece, pieceTrail } = prep;
   const G = prep.trailCount;
   const trailBest = new Int32Array(G).fill(-1);
@@ -1195,6 +1201,7 @@ export function searchHikes(
       fi: scan.fromIdx[i]!,
       ti: scan.toIdx[i]!,
       hikeMinutes: scan.hike[i]!,
+      speedFactor: params.speedFactor ?? 1,
       desired: (range.min + range.max) / 2,
       isFriday,
     });
@@ -1338,7 +1345,7 @@ function relax(x: RelaxInput): Relaxation[] {
     run: c.run.slice(),
   });
   const trailsFitting = (f: StopChoice, b: StopChoice, lo: number, hi: number): number => {
-    const scan = scanSections(prep, f, b, lo, hi);
+    const scan = scanSections(prep, f, b, lo, hi, params.speedFactor);
     const seen = new Uint8Array(prep.trailCount);
     let n = 0;
     for (let i = 0; i < scan.fromIdx.length; i++) {
@@ -1427,6 +1434,8 @@ type HitInput = {
   fi: number;
   ti: number;
   hikeMinutes: number;
+  /** SearchParams.speedFactor (1 when unset). */
+  speedFactor: number;
   /** The middle of the hiking range (sectionScore's `desired`). */
   desired: number;
   isFriday: boolean;
@@ -1442,8 +1451,8 @@ function buildHit(x: HitInput): SearchHit {
   const toStop = prep.apStop[x.ti]!;
   const walkToTrailM = prep.apWalkM[x.fi]!;
   const walkFromTrailM = prep.apWalkM[x.ti]!;
-  const walkToTrailMinutes = prep.apWalkMin[x.fi]!;
-  const walkFromTrailMinutes = prep.apWalkMin[x.ti]!;
+  const walkToTrailMinutes = prep.apWalkMin[x.fi]! * x.speedFactor;
+  const walkFromTrailMinutes = prep.apWalkMin[x.ti]! * x.speedFactor;
   // The fastest journeys decided feasibility and ranking. Show one with fewer rides instead
   // when it's at most FEWER_RIDES_SLACK_MINUTES slower and the hike still fits.
   const outRun = x.outs[x.fwd.run[fromStop]!]!;
@@ -1479,7 +1488,7 @@ function buildHit(x: HitInput): SearchHit {
   }
   const arriveStart = out.time;
   const lastRideHome = back.time;
-  const trailMinutes = naismithMinutes(section.trailM, section.climbM);
+  const trailMinutes = naismithMinutes(section.trailM, section.climbM) * x.speedFactor;
   const margin = lastRideHome - arriveStart - x.hikeMinutes;
 
   const stopInfo = (s: number): SearchStop => {

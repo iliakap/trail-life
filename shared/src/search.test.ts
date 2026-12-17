@@ -704,3 +704,84 @@ describe('loops', () => {
     expect(pieceLengthM(line)).toBe(2000);
   });
 });
+
+describe('speedFactor', () => {
+  const strip = (r: ReturnType<typeof searchHikes>) => {
+    return JSON.stringify({ ...r, timings: undefined, elapsedMs: undefined });
+  };
+
+  it('1.0 gives the same result as no factor', async () => {
+    const ctx = await sampleContext();
+    const base = searchHikes(ctx, sampleParams);
+    const one = searchHikes(ctx, { ...sampleParams, speedFactor: 1 });
+    expect(strip(one)).toBe(strip(base));
+  });
+
+  it('1.3 lengthens the hike by exactly 30% and shrinks the feasible set', async () => {
+    const ctx = await sampleContext();
+    const params = { ...sampleParams, hikeMinutes: { min: 30, max: 120 } };
+    const base = searchHikes(ctx, params);
+    const slow = searchHikes(ctx, { ...params, speedFactor: 1.3 });
+    expect(slow.hits.length).toBeGreaterThan(0);
+    expect(slow.feasibleSections).toBeLessThanOrEqual(base.feasibleSections);
+    const slowScan = scanSections(ctx.trails, ...scanInputs(ctx), 30, 120, 1.3);
+    const baseScan = scanSections(ctx.trails, ...scanInputs(ctx), 30, 120);
+    expect(slowScan.feasible).toBeLessThan(baseScan.feasible);
+    for (let i = 0; i < baseScan.hike.length; i++) {
+      if (slowScan.fromIdx[i]! < 0 || slowScan.fromIdx[i] !== baseScan.fromIdx[i]) continue;
+      if (slowScan.toIdx[i] !== baseScan.toIdx[i]) continue;
+      expect(slowScan.hike[i]).toBeCloseTo(baseScan.hike[i]! * 1.3, 9);
+    }
+    for (const h of slow.hits) {
+      expect(h.hikeMinutes).toBeGreaterThanOrEqual(30);
+      expect(h.hikeMinutes).toBeLessThanOrEqual(120);
+      expect(itineraryProblems(h, { ...params, speedFactor: 1.3 }, slow.homeBy)).toEqual([]);
+      expect(h.trailMinutes).toBeCloseTo(
+        (h.trailM / 1000) * 15 * 1.3 + (h.climbM / 10) * 1.3,
+        9,
+      );
+    }
+  });
+
+  it('the reference agrees with the scan at 1.2', async () => {
+    const ctx = await sampleContext();
+    const [f, b] = scanInputs(ctx);
+    const scan = scanSections(ctx.trails, f, b, 0, 10_000, 1.2);
+    let timed = 0;
+    ctx.trails.trails.sections.forEach((s, i) => {
+      const ref = sectionPairReference(
+        ctx.trails.trails,
+        s,
+        f,
+        b,
+        0,
+        10_000,
+        ctx.trails.secNature[i] ?? NaN,
+        MIN_NATURE_SHARE,
+        1.2,
+      );
+      if (!ref) return void expect(scan.fromIdx[i]).toBe(-1);
+      timed++;
+      expect(scan.hike[i]).toBe(ref.hike);
+    });
+    expect(timed).toBe(scan.feasible);
+  });
+});
+
+function scanInputs(ctx: SearchContext) {
+  const near = stopsNear(ctx.index, AZRIELI.lat, AZRIELI.lon, 1000);
+  const walk = new Int32Array(ctx.index.tt.stopCount);
+  for (const n of near) walk[n.stop] = n.minutes;
+  const out = forward(
+    ctx.index,
+    near.map((n) => ({ stop: n.stop, time: 480 + n.minutes })),
+  );
+  const back = backward(
+    ctx.index,
+    near.map((n) => ({ stop: n.stop, time: dayEnd(ctx.index.tt) - n.minutes })),
+  );
+  return [
+    chooseJourneys(ctx.index, out, ctx.trails.accessStops, walk, 600, 'tightened'),
+    chooseJourneys(ctx.index, back, ctx.trails.accessStops, walk, 600, 'tightened'),
+  ] as const;
+}
