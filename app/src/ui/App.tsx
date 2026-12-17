@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_RESULT_LIMIT, type Manifest } from '@trail-transit/shared';
+import type { Manifest, Stretch } from '@trail-transit/shared';
 import { fetchManifest } from '../loader/engine.ts';
 import { setLang, t, useLang } from '../i18n.ts';
 import type {
@@ -23,7 +23,6 @@ import {
   loadFavourites,
   loadHome,
   loadPace,
-  matchFavourite,
   saveFavourites,
   saveHome,
   savePace,
@@ -74,10 +73,20 @@ type SearchState =
   | { status: 'done'; result: SearchResult; origin: [lat: number, lon: number] }
   | { status: 'error'; error: WorkerErrorInfo };
 
-/** A favourite's lookup asks for this many trails, so it is found wherever it ranks. */
-const FAVOURITE_SEARCH_LIMIT = 2000;
-
 const HASH = /^#hike=(\d+)$/;
+
+/** The identifying part of a favourite, which is what the search is given. */
+function stretchOf(f: Favourite): Stretch {
+  return {
+    relationId: f.relationId,
+    pieceLat: f.pieceLat,
+    pieceLon: f.pieceLon,
+    pieceLengthM: f.pieceLengthM,
+    loopM: f.loopM,
+    startAlongM: f.startAlongM,
+    endAlongM: f.endAlongM,
+  };
+}
 
 /** The section the URL hash asks for (`#hike=<section>`), if any. */
 function hashSection(): number | undefined {
@@ -95,7 +104,9 @@ function findHit(
     const hit = family.find((h) => h.section === section);
     if (hit) return { hit, family };
   }
-  return undefined;
+  // A favourite's section, found by its own lookup: not in the list (or a trail's options).
+  const f = result.focusHit;
+  return f?.section === section ? { hit: f, family: [f] } : undefined;
 }
 
 /** Drop a `#hike=` hash (a stale one from a reload, or one from before a new search). */
@@ -256,29 +267,27 @@ export function App() {
     setForm(v);
   };
   const toggleStar = (hit: SearchHit) => {
-    setFavourites((list) => {
-      const next = toggleFavourite(list, hit);
-      saveFavourites(next);
-      return next;
-    });
+    setFavourites((list) => toggleFavourite(list, hit));
   };
   const removeFavourite = (f: Favourite) => {
-    setFavourites((list) => {
-      const next = list.filter((x) => x.key !== f.key);
-      saveFavourites(next);
-      return next;
-    });
+    setFavourites((list) => list.filter((x) => x.key !== f.key));
     setFavNote(undefined);
   };
+  // Every change to the favourites is written once, here.
+  useEffect(() => {
+    saveFavourites(favourites);
+  }, [favourites]);
 
   /**
-   * Search; with `fav`, look that favourite up in the result (asking for every trail) and open
-   * its best matching section, or say it isn't reachable with these settings.
+   * Search; with `fav`, also look that favourite's stretch up (the worker scans its trail's
+   * sections directly) and open the best feasible section covering it, or say it isn't
+   * reachable with these settings.
    */
   const runSearch = (fav?: Favourite) => {
     if (!client || !origin || departure === undefined) return;
     clearHash();
     setOpenSection(undefined);
+    if (!fav) setFavNote(undefined);
     const nowAtSearch = date === today() ? nowMinutes() : -1;
     const params: SearchParams = {
       date,
@@ -287,7 +296,7 @@ export function App() {
       maxTransportMinutes: form.transportMinutes,
       hikeMinutes: { min: form.hikeMin, max: form.hikeMax },
       ...(form.pace === 1 ? {} : { speedFactor: form.pace }),
-      ...(fav ? { limit: FAVOURITE_SEARCH_LIMIT } : {}),
+      ...(fav ? { focus: stretchOf(fav) } : {}),
       ...(form.homeBy === null ? {} : { homeBy: form.homeBy }),
     };
     const seq = ++searchSeq.current;
@@ -296,27 +305,13 @@ export function App() {
       .search(params)
       .then((result) => {
         if (seq !== searchSeq.current || result.date !== shownDate.current) return;
-        let shownResult = result;
-        let match: SearchHit | undefined;
-        if (fav) {
-          // Show the usual list, as far down as the favourite's trail ranks.
-          const rank = result.hits.findIndex((h) => h.relationId === fav.relationId);
-          const top = result.hits[rank];
-          match = top && matchFavourite(fav, [top, ...top.otherOptions]);
-          const keep = Math.max(DEFAULT_RESULT_LIMIT, match ? rank + 1 : 0);
-          shownResult = { ...result, hits: result.hits.slice(0, keep) };
-        }
-        setSearch({
-          status: 'done',
-          result: shownResult,
-          origin: [params.origin.lat, params.origin.lon],
-        });
+        setSearch({ status: 'done', result, origin: [params.origin.lat, params.origin.lon] });
         if (import.meta.env.DEV)
-          Object.assign(window, { __trailTransitSearch: { params, result: shownResult } });
+          Object.assign(window, { __trailTransitSearch: { params, result } });
         if (fav) {
-          if (match) {
+          if (result.focusHit) {
             setFavNote(undefined);
-            openDetail(match.section);
+            openDetail(result.focusHit.section);
           } else setFavNote({ key: fav.key, kind: 'unreachable' });
         }
       })

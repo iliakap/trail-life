@@ -121,7 +121,79 @@ export type SearchParams = {
   homeBy?: number;
   /** Most results. Default DEFAULT_RESULT_LIMIT. */
   limit?: number;
+  /**
+   * Also look for this stretch of a trail (a favourite): the result's `focusHit` is the best
+   * feasible section covering it, wherever its trail ranks and even when it is not among a
+   * trail's otherOptions. See FOCUS_MIN_OVERLAP.
+   */
+  focus?: Stretch;
 };
+
+/**
+ * A hike's place on a trail, stable across data builds (unlike section indices): the OSM
+ * relation, the piece of it (its first point and length; a relation can have several pieces,
+ * each with distances from 0), and where the section starts and ends along the piece (distM,
+ * meters, in walking direction: end < start walks backward). On a loop (loopM = one lap, else
+ * 0) positions run on past the lap on the repeated stretch, so compare them modulo the lap.
+ */
+export type Stretch = {
+  relationId: number;
+  pieceLat: number;
+  pieceLon: number;
+  pieceLengthM: number;
+  loopM: number;
+  startAlongM: number;
+  endAlongM: number;
+};
+
+/** The least overlap, of the shorter stretch, for a section to count as a focus stretch. */
+export const FOCUS_MIN_OVERLAP = 0.5;
+/** How far a piece's first point and length may differ between builds, degrees / meters. */
+const PIECE_START_TOLERANCE_DEG = 0.003;
+const PIECE_LENGTH_TOLERANCE_M = 200;
+
+/** Both stretches are on the same piece of the same relation (within the build tolerance). */
+export function samePiece(a: Stretch, b: Stretch): boolean {
+  return (
+    a.relationId === b.relationId &&
+    Math.abs(a.pieceLat - b.pieceLat) <= PIECE_START_TOLERANCE_DEG &&
+    Math.abs(a.pieceLon - b.pieceLon) <= PIECE_START_TOLERANCE_DEG &&
+    Math.abs(a.pieceLengthM - b.pieceLengthM) <= PIECE_LENGTH_TOLERANCE_M
+  );
+}
+
+/**
+ * How much of the shorter of two stretches' ground the other covers, 0..1 (direction ignored;
+ * the pieces must match, else 0). Positions are compared round a loop's lap, so a stretch
+ * across the loop's start overlaps what it covers on both sides of it.
+ */
+export function stretchOverlap(a: Stretch, b: Stretch): number {
+  if (!samePiece(a, b)) return 0;
+  const aLo = Math.min(a.startAlongM, a.endAlongM);
+  const aHi = Math.max(a.startAlongM, a.endAlongM);
+  const bLo = Math.min(b.startAlongM, b.endAlongM);
+  const bHi = Math.max(b.startAlongM, b.endAlongM);
+  const shorter = Math.min(aHi - aLo, bHi - bLo);
+  if (shorter <= 0) return 0;
+  const lap = a.loopM;
+  const shifts = lap > 0 ? [-2 * lap, -lap, 0, lap, 2 * lap] : [0];
+  let best = 0;
+  for (const d of shifts) best = Math.max(best, Math.min(aHi, bHi + d) - Math.max(aLo, bLo + d));
+  return Math.min(1, best / shorter);
+}
+
+/** A hit's stretch. */
+export function hitStretch(h: SearchHit): Stretch {
+  return {
+    relationId: h.relationId,
+    pieceLat: h.pieceLat,
+    pieceLon: h.pieceLon,
+    pieceLengthM: h.pieceLengthM,
+    loopM: h.isLoop ? h.pieceLengthM : 0,
+    startAlongM: h.startAlongM,
+    endAlongM: h.endAlongM,
+  };
+}
 
 /**
  * How the transport limit is applied. Only for measuring (app/scripts/search-bench.ts); the
@@ -250,12 +322,14 @@ export type SearchHit = {
   isLoop: boolean;
   pieceLengthM: number;
   /**
-   * Where the section starts and ends along its piece (distM of its access points, meters; a
-   * loop's positions are taken modulo the lap). Stable across data builds, unlike `section`:
-   * with relationId they identify a hike for favourites (app/src/ui/personal.ts).
+   * Where the section starts and ends along its piece (distM of its access points, meters, in
+   * walking direction) and the piece's first point: a Stretch (hitStretch), stable across data
+   * builds unlike `section`. Identifies a hike for favourites (app/src/ui/personal.ts).
    */
   startAlongM: number;
   endAlongM: number;
+  pieceLat: number;
+  pieceLon: number;
   /** Trail length and climb of the section, meters. */
   trailM: number;
   climbM: number;
@@ -357,6 +431,8 @@ export type SearchResult = {
    * one input relaxed at a time, for the empty state's suggestions.
    */
   relaxations?: Relaxation[];
+  /** With params.focus: the best feasible section covering it, if there is one. */
+  focusHit?: SearchHit;
   /** The "home by" time used (the day's last time when none was given). */
   homeBy: number;
   /** Time spent in searchHikes, ms. */
@@ -1223,6 +1299,25 @@ export function searchHikes(
       return hit;
     });
   timings.results = now() - t;
+  const focus = params.focus;
+  let focusSection = -1;
+  if (focus) {
+    // Of the feasible sections covering the stretch: the same direction first, then the most
+    // overlap, then the best score.
+    const heading = Math.sign(focus.endAlongM - focus.startAlongM);
+    let bestRank = -1;
+    for (let i = 0; i < scan.fromIdx.length; i++) {
+      if (scan.fromIdx[i]! < 0) continue;
+      const st = sectionStretch(prep, i);
+      const share = stretchOverlap(focus, st);
+      if (share < FOCUS_MIN_OVERLAP) continue;
+      const rank = share + (Math.sign(st.endAlongM - st.startAlongM) === heading ? 1 : 0);
+      if (rank > bestRank || (rank === bestRank && scan.score[i]! > scan.score[focusSection]!)) {
+        bestRank = rank;
+        focusSection = i;
+      }
+    }
+  }
 
   const result: SearchResult = {
     date: params.date,
@@ -1235,6 +1330,7 @@ export function searchHikes(
     elapsedMs: 0,
     timings,
   };
+  if (focusSection >= 0) result.focusHit = hitFor(focusSection);
   if (hits.length === 0)
     result.relaxations = relax({
       ctx,
@@ -1448,6 +1544,23 @@ type HitInput = {
   isFriday: boolean;
 };
 
+/** Where a section is on its piece (see Stretch). */
+export function sectionStretch(prep: PreparedTrails, section: number): Stretch {
+  const s = prep.trails.sections[section]!;
+  const p = prep.secPiece[section]!;
+  const piece = prep.trails.pieces[p]!;
+  const at = (ap: number) => piece.points.distM[prep.trails.accessPoints[ap]!.point]!;
+  return {
+    relationId: piece.relationId,
+    pieceLat: piece.points.lat[0]!,
+    pieceLon: piece.points.lon[0]!,
+    pieceLengthM: prep.pieceLengthM[p]!,
+    loopM: prep.pieceIsLoop[p] === 1 ? prep.pieceLengthM[p]! : 0,
+    startAlongM: at(s.from),
+    endAlongM: at(s.to),
+  };
+}
+
 function buildHit(x: HitInput): SearchHit {
   const { ctx, transfer } = x;
   const { index: ix, meta, trails: prep } = ctx;
@@ -1496,11 +1609,7 @@ function buildHit(x: HitInput): SearchHit {
   const arriveStart = out.time;
   const lastRideHome = back.time;
   const trailMinutes = naismithMinutes(section.trailM, section.climbM) * x.speedFactor;
-  const along = (ap: number): number => {
-    const d = piece.points.distM[prep.trails.accessPoints[ap]!.point]!;
-    const len = prep.pieceLengthM[p]!;
-    return prep.pieceIsLoop[p] === 1 && len > 0 ? d % len : d;
-  };
+  const stretch = sectionStretch(prep, x.section);
   const margin = lastRideHome - arriveStart - x.hikeMinutes;
 
   const stopInfo = (s: number): SearchStop => {
@@ -1621,8 +1730,10 @@ function buildHit(x: HitInput): SearchHit {
     colour: piece.colour,
     isLoop: prep.pieceIsLoop[p] === 1,
     pieceLengthM: prep.pieceLengthM[p]!,
-    startAlongM: along(section.from),
-    endAlongM: along(section.to),
+    startAlongM: stretch.startAlongM,
+    endAlongM: stretch.endAlongM,
+    pieceLat: stretch.pieceLat,
+    pieceLon: stretch.pieceLon,
     trailM: section.trailM,
     climbM: section.climbM,
     trailMinutes,

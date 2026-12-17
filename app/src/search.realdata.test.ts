@@ -8,8 +8,11 @@ import {
   dayEnd,
   forward,
   MIN_NATURE_SHARE,
+  hitStretch,
   searchHikes,
+  sectionStretch,
   stopsNear,
+  stretchOverlap,
   scanSections,
   weekdayOf,
   type Manifest,
@@ -22,7 +25,7 @@ import { itineraryProblems, sectionPairReference } from '@trail-transit/shared/t
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dataDir, loadSearchContext, readDataFile, readManifest } from '../scripts/node-data.ts';
 import { DataEngine } from './loader/engine.ts';
-import { favouriteOf, matchFavourite } from './ui/personal.ts';
+import { favouriteOf } from './ui/personal.ts';
 
 const dir = dataDir();
 const manifest: Manifest | undefined = (() => {
@@ -255,21 +258,51 @@ describe.skipIf(!hasData)(`search on real data (${dir})`, () => {
     expect(mismatches).toBe(0);
   });
 
-  it('a favourite is found among every trail (limit 2000) and survives a speed change', () => {
+  it("a favourite is found by its own lookup, even outside the trail's shown options", () => {
     const params = paramsFor(weekday);
-    const all = searchHikes(context(weekday), { ...params, limit: 2000 });
-    expect(all.hits.length).toBe(all.feasibleTrails);
-    const last = all.hits.at(-1);
-    if (!last) throw new Error('no hits');
-    const fav = favouriteOf(last);
-    expect(matchFavourite(fav, [last, ...last.otherOptions])).toBe(last);
-    const slow = searchHikes(context(weekday), { ...params, limit: 2000, speedFactor: 1.5 });
-    const same = slow.hits.find((h) => h.relationId === fav.relationId);
-    // Slower pace: its trail either still fits (and matches by stretch) or is gone from the list.
-    if (same) {
-      const m = matchFavourite(fav, [same, ...same.otherOptions]);
-      if (m) expect(m.relationId).toBe(fav.relationId);
+    const ctx = context(weekday);
+    const { index: ix, trails: prep } = ctx;
+    const near = stopsNear(ix, AZRIELI.lat, AZRIELI.lon, 1000);
+    const walk = new Int32Array(ix.tt.stopCount);
+    for (const n of near) walk[n.stop] = n.minutes;
+    const out = forward(
+      ix,
+      near.map((n) => ({ stop: n.stop, time: 480 + n.minutes, walkMinutes: n.minutes })),
+    );
+    const back = backward(
+      ix,
+      near.map((n) => ({ stop: n.stop, time: dayEnd(ix.tt) - n.minutes, walkMinutes: n.minutes })),
+    );
+    const f = chooseJourneys(ix, out, prep.accessStops, walk, 120, 'tightened');
+    const b = chooseJourneys(ix, back, prep.accessStops, walk, 120, 'tightened');
+    const scan = scanSections(prep, f, b, 180, 360);
+    const result = searchHikes(ctx, params);
+    // Long trails first: they have the most feasible sections, so the most hidden ones.
+    const tops = [...result.hits].sort((x, y) => y.pieceLengthM - x.pieceLengthM);
+    let checked = 0;
+    for (const top of tops.slice(0, 12)) {
+      const family = [top, ...top.otherOptions].map(hitStretch);
+      for (let i = 0; i < scan.fromIdx.length && checked < 5; i++) {
+        if (scan.fromIdx[i] === -1) continue;
+        const st = sectionStretch(prep, i);
+        if (st.relationId !== top.relationId) continue;
+        // Not covered by the trail's shown sections (none overlaps it by half).
+        if (family.some((m) => stretchOverlap(st, m) >= 0.5)) continue;
+        const hit = searchHikes(ctx, { ...params, focus: st }).focusHit;
+        expect(hit, `${top.name} section ${String(i)}`).toBeDefined();
+        if (hit) expect(stretchOverlap(st, hitStretch(hit))).toBeGreaterThanOrEqual(0.5);
+        checked++;
+      }
+      if (checked >= 5) break;
     }
+    // At least one hidden-but-feasible stretch was found on a real long trail.
+    expect(checked).toBeGreaterThan(0);
+    // A favourite at a slower pace resolves through the same lookup, or is not feasible.
+    const first = tops[0];
+    if (!first) throw new Error('no hits');
+    const fav = favouriteOf(first);
+    const slow = searchHikes(ctx, { ...params, speedFactor: 1.5, focus: fav });
+    if (slow.focusHit) expect(slow.focusHit.relationId).toBe(fav.relationId);
   });
 
   it("the engine (the worker's code) returns exactly the pure search's result", async () => {

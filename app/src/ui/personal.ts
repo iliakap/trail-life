@@ -1,6 +1,7 @@
 // What the app remembers about the person, in localStorage only (never sent anywhere): the
 // pace (speed factor, DESIGN Q10), a saved "home" starting point and starred hikes. Every
 // loader tolerates a missing, corrupt or foreign value and falls back to the default.
+import { hitStretch, samePiece, type Stretch } from '@trail-transit/shared';
 import type { SearchHit } from '../protocol.ts';
 
 /** The part of Storage used here; tests pass a fake. */
@@ -95,21 +96,18 @@ export function saveHome(home: Home | undefined, store: Store | undefined = brow
 // Favourites
 
 export const FAVOURITES_KEY = 'trail-transit.favourites';
+export const FAVOURITES_VERSION = 1;
 export const MAX_FAVOURITES = 200;
+export const MAX_NAME_LENGTH = 120;
 
 /**
- * A starred hike. Identity: the OSM relation plus where the section starts and ends along the
- * trail (startM, endM: meters from the piece's first point, SearchHit.startAlongM/endAlongM).
- * Not the section index, which changes with every data build. The rest is what the list shows
- * without any data loaded.
+ * A starred hike. Identity: a Stretch (shared search.ts): the OSM relation, the piece of it
+ * (first point and length) and where the section starts and ends along the piece. Never the
+ * section index, which changes with every data build. The rest is what the list shows without
+ * any data loaded.
  */
-export type Favourite = {
+export type Favourite = Stretch & {
   key: string;
-  relationId: number;
-  startM: number;
-  endM: number;
-  /** One lap of a loop, 0 when the trail is not a loop (positions wrap there). */
-  loopM: number;
   name: string;
   nameEn?: string;
   nameGenerated: boolean;
@@ -119,61 +117,87 @@ export type Favourite = {
   climbM: number;
 };
 
-type HitIdentity = Pick<SearchHit, 'relationId' | 'startAlongM' | 'endAlongM'>;
-
-/** The stable key: "relation:start-end", whole meters. */
-export function favouriteKey(h: HitIdentity): string {
-  return `${String(h.relationId)}:${String(Math.round(h.startAlongM))}-${String(Math.round(h.endAlongM))}`;
+/**
+ * The stable key: relation, piece (first point to ~100 m, length to 100 m) and the section's
+ * ends in whole meters. Two hikes of different pieces of one relation never share a key.
+ */
+export function favouriteKey(s: Stretch): string {
+  const piece = [
+    Math.round(s.pieceLat * 1000),
+    Math.round(s.pieceLon * 1000),
+    Math.round(s.pieceLengthM / 100),
+  ].join(',');
+  return `${String(s.relationId)}@${piece}:${String(Math.round(s.startAlongM))}-${String(Math.round(s.endAlongM))}`;
 }
 
 export function favouriteOf(h: SearchHit): Favourite {
+  const st = hitStretch(h);
   const f: Favourite = {
-    key: favouriteKey(h),
-    relationId: h.relationId,
-    startM: Math.round(h.startAlongM),
-    endM: Math.round(h.endAlongM),
-    loopM: h.isLoop ? Math.round(h.pieceLengthM) : 0,
-    name: h.name,
+    ...st,
+    startAlongM: Math.round(st.startAlongM),
+    endAlongM: Math.round(st.endAlongM),
+    pieceLengthM: Math.round(st.pieceLengthM),
+    loopM: Math.round(st.loopM),
+    key: '',
+    name: h.name.slice(0, MAX_NAME_LENGTH),
     nameGenerated: h.nameGenerated,
     nameEnGenerated: h.nameEnGenerated,
     isLoop: h.isLoop,
     trailM: Math.round(h.trailM),
     climbM: Math.round(h.climbM),
   };
-  if (h.nameEn !== undefined) f.nameEn = h.nameEn;
+  f.key = favouriteKey(f);
+  if (h.nameEn !== undefined) f.nameEn = h.nameEn.slice(0, MAX_NAME_LENGTH);
   return f;
 }
 
 function parseFavourite(x: unknown): Favourite | undefined {
   if (!isObject(x)) return undefined;
-  const { relationId, startM, endM, name, trailM, climbM } = x;
-  if (!isNum(relationId) || !isNum(startM) || !isNum(endM) || !isNum(trailM) || !isNum(climbM))
+  const { relationId, startAlongM, endAlongM, name, trailM, climbM } = x;
+  const { pieceLat, pieceLon, pieceLengthM } = x;
+  if (
+    !isNum(relationId) ||
+    !isNum(startAlongM) ||
+    !isNum(endAlongM) ||
+    !isNum(trailM) ||
+    !isNum(climbM) ||
+    !isNum(pieceLat) ||
+    !isNum(pieceLon) ||
+    !isNum(pieceLengthM)
+  )
     return undefined;
   if (typeof name !== 'string' || name === '') return undefined;
   const f: Favourite = {
-    key: favouriteKey({ relationId, startAlongM: startM, endAlongM: endM }),
+    key: '',
     relationId,
-    startM,
-    endM,
+    pieceLat,
+    pieceLon,
+    pieceLengthM,
     loopM: isNum(x.loopM) ? x.loopM : 0,
-    name,
+    startAlongM,
+    endAlongM,
+    name: name.slice(0, MAX_NAME_LENGTH),
     nameGenerated: x.nameGenerated === true,
     nameEnGenerated: x.nameEnGenerated === true,
     isLoop: x.isLoop === true,
     trailM,
     climbM,
   };
-  if (typeof x.nameEn === 'string') f.nameEn = x.nameEn;
+  f.key = favouriteKey(f);
+  if (typeof x.nameEn === 'string') f.nameEn = x.nameEn.slice(0, MAX_NAME_LENGTH);
   return f;
 }
 
-/** The stored favourites, newest first; anything unreadable is dropped. */
+/**
+ * The stored favourites, newest first; anything unreadable is dropped. The stored form is
+ * `{ v: 1, list }`; a bare array (or another version) is not ours and counts as empty.
+ */
 export function loadFavourites(store: Store | undefined = browserStore()): Favourite[] {
   const x = read(store, FAVOURITES_KEY);
-  if (!Array.isArray(x)) return [];
+  if (!isObject(x) || x.v !== FAVOURITES_VERSION || !Array.isArray(x.list)) return [];
   const seen = new Set<string>();
   const out: Favourite[] = [];
-  for (const item of x as unknown[]) {
+  for (const item of x.list as unknown[]) {
     const f = parseFavourite(item);
     if (!f || seen.has(f.key)) continue;
     seen.add(f.key);
@@ -186,67 +210,39 @@ export function saveFavourites(
   list: readonly Favourite[],
   store: Store | undefined = browserStore(),
 ): void {
-  write(store, FAVOURITES_KEY, list.length === 0 ? undefined : list);
+  write(store, FAVOURITES_KEY, list.length === 0 ? undefined : { v: FAVOURITES_VERSION, list });
 }
 
 /** How far a section's ends may have moved between builds and still be the same hike, meters. */
 export const SAME_HIKE_TOLERANCE_M = 150;
 
-/** Distance between two positions on a trail; on a loop (loopM > 0) the short way round. */
+/** Distance between two positions on a trail; on a loop (loopM > 0) round the lap. */
 function gap(a: number, b: number, loopM: number): number {
   const d = Math.abs(a - b);
-  return loopM > 0 ? Math.min(d % loopM, loopM - (d % loopM)) : d;
+  if (loopM <= 0) return d;
+  const r = d % loopM;
+  return Math.min(r, loopM - r);
 }
 
-/** The hit is the favourite's hike: the same relation, with both ends where they were. */
-export function sameHike(f: Favourite, h: HitIdentity): boolean {
+/** The stretch is the favourite's hike: the same piece, with both ends where they were. */
+export function sameHike(f: Favourite, h: Stretch): boolean {
   return (
-    f.relationId === h.relationId &&
-    gap(f.startM, h.startAlongM, f.loopM) <= SAME_HIKE_TOLERANCE_M &&
-    gap(f.endM, h.endAlongM, f.loopM) <= SAME_HIKE_TOLERANCE_M
+    samePiece(f, h) &&
+    gap(f.startAlongM, h.startAlongM, f.loopM) <= SAME_HIKE_TOLERANCE_M &&
+    gap(f.endAlongM, h.endAlongM, f.loopM) <= SAME_HIKE_TOLERANCE_M
   );
 }
 
-export const isFavourite = (list: readonly Favourite[], h: HitIdentity): boolean =>
-  list.some((f) => sameHike(f, h));
+export const isFavourite = (list: readonly Favourite[], h: SearchHit): boolean => {
+  const st = hitStretch(h);
+  return list.some((f) => sameHike(f, st));
+};
 
 /** Star or un-star a hike; a new star goes first. */
 export function toggleFavourite(list: readonly Favourite[], h: SearchHit): Favourite[] {
-  if (isFavourite(list, h)) return list.filter((f) => !sameHike(f, h));
-  return [favouriteOf(h), ...list].slice(0, MAX_FAVOURITES);
-}
-
-/** The least overlap, of the shorter stretch, for a section to count as the favourite's. */
-export const MIN_OVERLAP = 0.5;
-
-/**
- * Of a result's sections (a trail's best one and its other options), the one that covers the
- * favourite's stretch best: the most overlap, at least MIN_OVERLAP of the shorter of the two
- * (the same direction first; the first wins a tie). Undefined when none does, i.e. the hike isn't feasible.
- */
-export function matchFavourite(f: Favourite, family: readonly SearchHit[]): SearchHit | undefined {
-  const lo = Math.min(f.startM, f.endM);
-  const hi = Math.max(f.startM, f.endM);
-  // A loop's sections can sit a lap apart on its repeated stretch: the same ground.
-  const shifts = f.loopM > 0 ? [-f.loopM, 0, f.loopM] : [0];
-  let best: SearchHit | undefined;
-  const heading = Math.sign(f.endM - f.startM);
-  let bestRank = -1;
-  for (const h of family) {
-    if (h.relationId !== f.relationId) continue;
-    const hLo = Math.min(h.startAlongM, h.endAlongM);
-    const hHi = Math.max(h.startAlongM, h.endAlongM);
-    const shorter = Math.min(hi - lo, hHi - hLo);
-    if (shorter <= 0) continue;
-    for (const d of shifts) {
-      const share = (Math.min(hi, hHi + d) - Math.max(lo, hLo + d)) / shorter;
-      // The same direction first: the climb differs the other way.
-      const rank = share + (Math.sign(h.endAlongM - h.startAlongM) === heading ? 1 : 0);
-      if (share >= MIN_OVERLAP && rank > bestRank) {
-        best = h;
-        bestRank = rank;
-      }
-    }
+  if (isFavourite(list, h)) {
+    const st = hitStretch(h);
+    return list.filter((f) => !sameHike(f, st));
   }
-  return best;
+  return [favouriteOf(h), ...list].slice(0, MAX_FAVOURITES);
 }
