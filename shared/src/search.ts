@@ -217,6 +217,14 @@ export type SearchRideLeg = {
   arrival: number;
   /** Stops ridden past (alighting stop included). */
   stopCount: number;
+  /**
+   * Where the ride is in the day's timetable: its pattern (an index into that day file only,
+   * pattern ids differ between days) and the positions of the boarding and alighting stops in
+   * it. The detail map draws the ride along the route shape through those stops (shapes.ts).
+   */
+  pattern: number;
+  fromPos: number;
+  toPos: number;
 };
 
 export type SearchLeg = SearchWalkLeg | SearchRideLeg;
@@ -1518,6 +1526,9 @@ function buildHit(x: HitInput): SearchHit {
         departure: leg.departure,
         arrival: leg.arrival,
         stopCount: leg.toPos - leg.fromPos,
+        pattern: leg.pattern,
+        fromPos: leg.fromPos,
+        toPos: leg.toPos,
       };
     });
 

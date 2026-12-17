@@ -11,6 +11,8 @@
 //   timetable's numbering and trails.bin's numbering.
 // - `stopCount`/`routeCount` must equal meta.stops.length / meta.routes.length and every
 //   timetable's stopCount / routeCount (the shared numbering, DESIGN §4).
+// - `shapes` (shapes.ts) is optional: builds before it have none, and the app then draws
+//   transit legs as straight lines. It is fetched only when a detail view opens.
 import { sha256Hex, utf8Decode, utf8Encode } from './gzip.ts';
 import { NUMBERING_ID_PATTERN } from './numbering.ts';
 import { arr, FormatError, int, obj, optStr, str } from './validate.ts';
@@ -20,6 +22,7 @@ export const MANIFEST_VERSION = 1;
 export const MANIFEST_FILE_NAME = 'manifest.json';
 export const META_FILE_NAME = 'meta.json.gz';
 export const TRAILS_FILE_NAME = 'trails.bin.gz';
+// SHAPES_FILE_NAME is in shapes.ts.
 /** Default timetable file name for an ISO date: "2026-12-15" -> "tt-20261215.bin.gz". */
 export function dayFileName(isoDate: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) throw new Error(`bad ISO date "${isoDate}"`);
@@ -61,6 +64,8 @@ export type Manifest = {
   meta: DataFile;
   /** Absent until the trail build has run. */
   trails?: DataFile;
+  /** Route shapes for the detail map (shapes.ts), shared by all days. Absent in older builds. */
+  shapes?: DataFile;
 };
 
 export function encodeManifest(m: Manifest): Uint8Array {
@@ -126,7 +131,9 @@ export function parseManifest(json: unknown): Manifest {
     days,
     meta: dataFile(m.meta, 'manifest.meta'),
   };
-  return m.trails === undefined ? out : { ...out, trails: dataFile(m.trails, 'manifest.trails') };
+  if (m.trails !== undefined) out.trails = dataFile(m.trails, 'manifest.trails');
+  if (m.shapes !== undefined) out.shapes = dataFile(m.shapes, 'manifest.shapes');
+  return out;
 }
 
 /** Describe served bytes for the manifest. */

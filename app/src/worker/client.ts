@@ -3,6 +3,8 @@ import type { Manifest } from '@trail-transit/shared';
 import type {
   LoadProgress,
   LoadSummary,
+  RideRef,
+  RideShape,
   SearchParams,
   SearchResult,
   SectionGeometry,
@@ -39,6 +41,11 @@ export type DataClient = {
   search(params: SearchParams): Promise<SearchResult>;
   /** The map geometry of a section and the coordinates of some stops (detail view). */
   sectionGeometry(section: number, stops: readonly number[]): Promise<SectionGeometry>;
+  /**
+   * The rides' lines along the route shapes (detail view). The first call downloads the shapes
+   * file. Rejects when it can't be had (the caller keeps straight lines).
+   */
+  rideShapes(date: string, rides: readonly RideRef[]): Promise<(RideShape | null)[]>;
   dispose(): void;
 };
 
@@ -125,6 +132,16 @@ export function createDataClient(
         stops: [...stops],
       }));
       if (r.type === 'sectionGeometry') return r.geometry;
+      throw unexpected(r);
+    },
+    async rideShapes(date, rides) {
+      const r = await request((id) => ({
+        type: 'rideShapes',
+        id,
+        date,
+        rides: rides.map(({ pattern, fromPos, toPos }) => ({ pattern, fromPos, toPos })),
+      }));
+      if (r.type === 'rideShapes') return r.shapes;
       throw unexpected(r);
     },
     dispose() {

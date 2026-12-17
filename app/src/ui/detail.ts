@@ -1,6 +1,6 @@
 // The detail view's model: a SearchHit as the steps shown (walk → ride → … → hike → … → home),
 // the lat/lon paths drawn on the map and the "open in Google Maps" links. Pure, so it's tested.
-import type { SearchHit, SearchLeg, SearchPlace } from '../protocol.ts';
+import type { SearchHit, SearchLeg, SearchPlace, SearchRideLeg } from '../protocol.ts';
 import { hikeLine, legText, sameWayHome } from './legs.ts';
 
 /** Where a step starts or ends: 'origin', 'stop:<number>' or 'trail'. */
@@ -92,14 +92,23 @@ export function modelProblems(m: DetailModel): string[] {
 
 export type LatLon = [lat: number, lon: number];
 
-/** The way out and back as straight lines through the legs' stops, and the two walks. */
+/** The lines the map draws, each a list of points. */
 export type MapPaths = {
-  out: LatLon[];
-  back: LatLon[];
+  /** One line per ride of {@link mapRides}, in that order: straight from stop to stop. */
+  rides: LatLon[][];
+  /** Every walk between known places (home, stops): from home, transfers, home. */
+  walks: LatLon[][];
   /** Start stop → the trail's first point; the trail's last point → end stop. */
   walkIn: LatLon[];
   walkOut: LatLon[];
 };
+
+/** The rides the map draws: the way out, and the last ride home after the hike. */
+export function mapRides(h: SearchHit): SearchRideLeg[] {
+  return [...h.legsOut, ...h.legsBack.slice(1)].filter(
+    (l): l is SearchRideLeg => l.kind === 'ride',
+  );
+}
 
 /** Places the map knows: the origin, stops by number, and the hike's first and last points. */
 export function mapPaths(
@@ -113,29 +122,19 @@ export function mapPaths(
     if (p.kind === 'origin') return origin;
     return p.kind === 'stop' ? stops.get(p.stop) : undefined;
   };
-  const path = (legs: readonly SearchLeg[]): LatLon[] => {
-    const pts: LatLon[] = [];
-    for (const l of legs) {
-      const places: SearchPlace[] =
-        l.kind === 'ride'
-          ? [
-              { kind: 'stop', ...l.from },
-              { kind: 'stop', ...l.to },
-            ]
-          : [l.from, l.to];
-      for (const p of places) {
-        const c = at(p);
-        const prev = pts[pts.length - 1];
-        if (c && !(prev && prev[0] === c[0] && prev[1] === c[1])) pts.push(c);
-      }
+  const line = (a: LatLon | undefined, b: LatLon | undefined): LatLon[] =>
+    a && b && !(a[0] === b[0] && a[1] === b[1]) ? [a, b] : [];
+  const walks: LatLon[][] = [];
+  for (const l of [...h.legsOut, ...h.legsBack.slice(1)])
+    if (l.kind === 'walk') {
+      const w = line(at(l.from), at(l.to));
+      if (w.length > 0) walks.push(w);
     }
-    return pts;
-  };
   const startStop = stops.get(h.startStop.stop);
   const endStop = stops.get(h.endStop.stop);
   return {
-    out: path(h.legsOut),
-    back: path(h.legsBack.slice(1)),
+    rides: mapRides(h).map((l) => line(stops.get(l.from.stop), stops.get(l.to.stop))),
+    walks,
     walkIn: startStop ? [startStop, trailStart] : [],
     walkOut: endStop ? [trailEnd, endStop] : [],
   };

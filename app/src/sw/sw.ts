@@ -4,7 +4,7 @@
 //    at install by Workbox, named by content hash, replaced when a new build deploys;
 //  - data/manifest.json and version.txt: network-first (4 s), the last answer as the fallback.
 //    Each fresh manifest also prunes the data cache;
-//  - data files (meta, trails, tt-*.bin.gz): cache-first, keyed by URL. The loader asks for
+//  - data files (meta, trails, shapes, tt-*.bin.gz): cache-first, keyed by URL. The loader asks for
 //    `<file>?v=<sha256>` (loader/urls.ts), so a new build is a new URL and an old entry is never
 //    served for it. Only files the app asked for are stored (a day the user opened), and a fresh
 //    manifest evicts entries it no longer names (older builds, days that dropped out);
